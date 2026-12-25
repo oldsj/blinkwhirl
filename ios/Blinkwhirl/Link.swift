@@ -1,0 +1,79 @@
+import BlinkCore
+import Foundation
+import Observation
+
+enum LinkEvent {
+    case connected
+    case disconnected
+    /// One command arrived, or failed to. There is one of these for every `send`, in order.
+    case written(Bool)
+}
+
+/// The way to a controller. It carries commands and knows nothing about what they mean.
+@MainActor
+protocol Link: AnyObject {
+    var onEvent: (LinkEvent) -> Void { get set }
+    func connect()
+    func disconnect()
+    func send(_ command: Data)
+}
+
+/// A controller that only exists on the screen.
+@MainActor
+@Observable
+final class PretendLink: Link {
+    /// What its lamps show: what it understood from the commands, not what the app meant.
+    private(set) var lamps = Outputs.off
+
+    @ObservationIgnored var onEvent: (LinkEvent) -> Void = { _ in }
+    @ObservationIgnored private var work: Task<Void, Never>?
+
+    func connect() {
+        then(after: .milliseconds(900)) { $0.onEvent(.connected) }
+    }
+
+    func disconnect() {
+        work?.cancel()
+        work = nil
+        lamps = .off
+        onEvent(.disconnected)
+    }
+
+    func send(_ command: Data) {
+        then(after: .milliseconds(25)) {
+            guard let outputs = decodePretend(command: command) else { return $0.onEvent(.written(false)) }
+            $0.lamps = outputs
+            $0.onEvent(.written(true))
+        }
+    }
+
+    /// One thing after the other, as over the air.
+    private func then(after delay: Duration, _ act: @escaping @MainActor (PretendLink) -> Void) {
+        work = Task { [weak self, work] in
+            await work?.value
+            do { try await Task.sleep(for: delay) } catch { return }
+            if let self { act(self) }
+        }
+    }
+}
+
+extension Outputs {
+    static let off = Outputs(d1: false, d2: false, d3: false, d4: false, a: false, levelD1d2: .high, levelD3d4: .high)
+
+    subscript(output: Output) -> Bool {
+        switch output {
+        case .d1: d1
+        case .d2: d2
+        case .d3: d3
+        case .d4: d4
+        case .a: a
+        }
+    }
+
+    subscript(pair: Pair) -> Level {
+        switch pair {
+        case .d1d2: levelD1d2
+        case .d3d4: levelD3d4
+        }
+    }
+}

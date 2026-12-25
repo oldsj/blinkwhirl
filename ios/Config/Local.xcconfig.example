@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig and fill in your own values.
+DEVELOPMENT_TEAM =
+BUNDLE_ID = com.yourdomain.blinkwhirl
