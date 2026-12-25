@@ -1,5 +1,5 @@
 // Draws the app icon: a pinwheel with one blade for each output, in that output's color.
-// Usage: swift scripts/icon.swift ios/Blinkwhirl/Assets.xcassets/AppIcon.appiconset/icon.png
+// Usage: swift scripts/icon.swift ios/Circuits/Assets.xcassets/AppIcon.appiconset/icon.png
 import AppKit
 
 let size = 1024.0

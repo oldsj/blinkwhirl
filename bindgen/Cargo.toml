@@ -1,6 +1,6 @@
 [package]
 name = "bindgen"
-description = "Writes the Swift side of blink-core"
+description = "Writes the Swift side of circuits-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-import BlinkCore
+import CircuitsCore
 import SwiftUI
 
 struct RootView: View {
@@ -19,7 +19,7 @@ struct RootView: View {
             }
             .padding(6)
             .background(Color.plate, in: .capsule)
-            .padding(.vertical, 12)
+            .padding(.vertical, 8)
 
             Group {
                 switch screen {
@@ -55,49 +55,67 @@ struct RootView: View {
         .accessibilityAddTraits(screen == tab ? .isSelected : [])
     }
 
+    /// One row where it fits, and otherwise two. Stop is never squeezed.
     private var bottomBar: some View {
-        HStack(spacing: 12) {
-            ToyPanel()
-            Menu {
-                Picker("Controller", selection: kind) {
-                    Text("Real controller").tag(Controller.Kind.real)
-                    Text("Pretend controller").tag(Controller.Kind.pretend)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                ToyPanel(isWide: true)
+                kindMenu
+                Spacer(minLength: 0)
+                buttons(width: nil)
+            }
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    ToyPanel(isWide: false)
+                    kindMenu
                 }
-            } label: {
-                Image(systemName: "ellipsis").font(.title2.bold()).frame(width: 44, height: 64).contentShape(.rect)
+                HStack(spacing: 12) { buttons(width: .infinity) }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Choose a controller")
-            Spacer(minLength: 0)
-            if screen == .blocks {
-                Button {
-                    controller.play(library.program)
-                } label: {
-                    Label("Play", systemImage: "play.fill")
-                }
-                .buttonStyle(Chunky(fill: .ink, text: .plate))
-                .disabled(controller.status != .connected || library.program.steps.isEmpty)
-            }
-            Button {
-                controller.stop()
-            } label: {
-                Label("Stop", systemImage: "octagon.fill")
-            }
-            .buttonStyle(Chunky(fill: .stop))
-            .keyboardShortcut(.escape, modifiers: [])
-            .accessibilityHint("Turns everything off")
         }
         .labelStyle(.titleAndIcon)
         .lineLimit(1)
         .padding(12)
         .background { Color.plate.ignoresSafeArea() }
     }
+
+    private var kindMenu: some View {
+        Menu {
+            Picker("Controller", selection: kind) {
+                Text("Real controller").tag(Controller.Kind.real)
+                Text("Pretend controller").tag(Controller.Kind.pretend)
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.title2.bold()).frame(width: 44, height: 52).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose a controller")
+    }
+
+    @ViewBuilder private func buttons(width: CGFloat?) -> some View {
+        if screen == .blocks {
+            Button {
+                controller.play(library.program)
+            } label: {
+                Label("Play", systemImage: "play.fill").frame(maxWidth: width)
+            }
+            .buttonStyle(Chunky(fill: .ink, text: .plate))
+            .disabled(controller.status != .connected || library.program.steps.isEmpty)
+        }
+        Button {
+            controller.stop()
+        } label: {
+            Label("Stop", systemImage: "octagon.fill").frame(maxWidth: width)
+        }
+        .buttonStyle(Chunky(fill: .stop))
+        .keyboardShortcut(.escape, modifiers: [])
+        .accessibilityHint("Turns everything off")
+    }
 }
 
 /// The controller, as it is right now. Tap it to connect or disconnect.
 struct ToyPanel: View {
+    let isWide: Bool
     @Environment(Controller.self) private var controller
-    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -106,21 +124,20 @@ struct ToyPanel: View {
         } label: {
             HStack(spacing: 14) {
                 statusLight
-                if width == .regular {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(name).font(.rounded(.headline))
-                        Text(status).font(.rounded(.subheadline, .medium)).foregroundStyle(Color.quiet)
-                    }
-                    .fixedSize()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.rounded(.headline))
+                    Text(status).font(.rounded(.subheadline, .medium)).foregroundStyle(Color.quiet)
                 }
-                HStack(spacing: width == .regular ? 10 : 5) {
+                .minimumScaleFactor(0.7)
+                if !isWide { Spacer(minLength: 0) }
+                HStack(spacing: isWide ? 10 : 5) {
                     ForEach(Output.all, id: \.self) { output in
                         let lamps = controller.link.lamps
                         VStack(spacing: 4) {
                             Lamp(
                                 color: output.color, on: lamps[output], level: lamps.level(of: output),
-                                size: width == .regular ? 24 : 16)
-                            if width == .regular {
+                                size: isWide ? 24 : 16)
+                            if isWide {
                                 Text(output.name).font(.rounded(.caption2)).foregroundStyle(Color.quiet)
                             }
                         }
@@ -128,7 +145,7 @@ struct ToyPanel: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 64)
+            .frame(minHeight: isWide ? 64 : 52)
             .background(Color.base, in: .rect(cornerRadius: 20))
         }
         .buttonStyle(.plain)

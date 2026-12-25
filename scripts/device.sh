@@ -1,12 +1,16 @@
 #!/bin/sh
-# Builds the app for a real iPad.
-#   scripts/ipad.sh archive     build and check an unsigned archive. Sends nothing
-#   scripts/ipad.sh testflight  the same, then let Apple sign it and upload it to TestFlight
-#   scripts/ipad.sh install     build, sign and install on the iPad that is plugged in
+# Builds the app for a real iPhone or iPad.
+#   scripts/device.sh archive     build and check an unsigned archive. Sends nothing
+#   scripts/device.sh testflight  the same, then let Apple sign it and upload it to TestFlight
+#   scripts/device.sh install     build, sign and install on the device that is plugged in
+#   scripts/device.sh sign        build and sign for the team's registered devices, to install from another Mac with
+#                                 scripts/other-mac.sh
 #
 # The team and the bundle ID come from ios/Config/Local.xcconfig. `testflight` also needs an App Store Connect API
 # key: ASC_KEY_ID and ASC_ISSUER_ID in the environment, and AuthKey_<ID>.p8 in ~/.appstoreconnect/private_keys. The
-# bundle ID and the app must exist at Apple first. `install` registers the iPad and the bundle ID with the team.
+# bundle ID and the app must exist at Apple first. `install` and `sign` register the bundle ID with the team, and
+# `install` the device too. Both need an Apple account in Xcode, and the first time someone at the screen, unlocked, to
+# let codesign use the key: until then they wait.
 set -eu
 cd "$(dirname "$0")/.."
 # The export copies with rsync, and Homebrew's breaks it.
@@ -15,8 +19,8 @@ export PATH
 stop() { echo "$1" >&2; exit 1; }
 
 action=${1:-}
-case $action in archive | testflight | install) ;; *) stop "usage: scripts/ipad.sh archive|testflight|install" ;; esac
-set -- -project ios/Blinkwhirl.xcodeproj -scheme Blinkwhirl -configuration Release -derivedDataPath build -jobs 4
+case $action in archive | testflight | install | sign) ;; *) stop "usage: scripts/device.sh archive|testflight|install|sign" ;; esac
+set -- -project ios/Circuits.xcodeproj -scheme Circuits -configuration Release -derivedDataPath build -jobs 4
 
 scripts/build-core.sh
 PATH="$PATH:/opt/homebrew/bin" xcodegen generate --quiet --spec ios/project.yml
@@ -34,18 +38,33 @@ fi
 # The time in UTC, so that it always goes up.
 build=$(date -u +%Y%m%d%H%M)
 
+signed=build/Build/Products/Release-iphoneos/Circuits.app
 if [ "$action" = install ]; then
-  xcodebuild -quiet build "$@" -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+  : "${DEVICE:?Set DEVICE to the name that xcrun devicectl list devices shows}"
+  xcodebuild -quiet build "$@" -destination "platform=iOS,name=$DEVICE" -allowProvisioningUpdates \
     -allowProvisioningDeviceRegistration CURRENT_PROJECT_VERSION="$build"
-  xcrun devicectl device install app --device "${IPAD:?Set IPAD to the name that xcrun devicectl list devices shows}" \
-    build/Build/Products/Release-iphoneos/Blinkwhirl.app
+  xcrun devicectl device install app --device "$DEVICE" "$signed"
+  exit
+fi
+if [ "$action" = sign ]; then
+  rm -rf "$signed"
+  xcodebuild -quiet build "$@" -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+    CURRENT_PROJECT_VERSION="$build"
+  codesign --verify --strict "$signed"
+  # other-mac.sh leaves the identifier of the device here. Never print it, or what is in the profile.
+  device=$HOME/.config/device-to-register
+  if [ -f "$device" ]; then
+    security cms -D -i "$signed/embedded.mobileprovision" 2>/dev/null | grep -qF "<string>$(cat "$device")</string>" ||
+      stop "It's signed, but not for that device. Is the device registered with the team?"
+  fi
+  echo "ok    build $build of $id, signed, in $signed"
   exit
 fi
 
-archive=build/Blinkwhirl.xcarchive
-app=$archive/Products/Applications/Blinkwhirl.app
+archive=build/Circuits.xcarchive
+app=$archive/Products/Applications/Circuits.app
 rm -rf "$archive"
-# Unsigned, because signing an archive needs a registered iPad. The export signs it for the App Store.
+# Unsigned, because signing an archive needs a registered device. The export signs it for the App Store.
 xcodebuild -quiet archive "$@" -destination 'generic/platform=iOS' -archivePath "$archive" \
   CURRENT_PROJECT_VERSION="$build" CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=NO
 key() { plutil -extract "$1" raw "$app/Info.plist" 2>/dev/null || true; }

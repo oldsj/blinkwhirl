@@ -1,4 +1,4 @@
-import BlinkCore
+import CircuitsCore
 import SwiftUI
 
 /// One row of a program: the arms of what it sits inside, then the block.
@@ -63,17 +63,25 @@ struct BlockRow: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Blocks take less room, for a narrow screen.
+    @Entry var isTight = false
+}
+
 struct BlockView: View {
     let block: Block
+    @Environment(\.isTight) private var isTight
     var isPlaying = false
+    /// Only what kind of block it is, without its choices.
+    var isBrief = false
     var change: ((Block) -> Void)?
 
     var body: some View {
-        HStack(spacing: 10) { content }
-            .font(.rounded(.title3))
+        HStack(spacing: isTight ? 6 : isBrief ? 8 : 10) { content }
+            .font(.rounded(isTight && isBrief ? .headline : .title3))
             .foregroundStyle(isOutline ? Color.ink : Color.onBlock)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 60)
+            .padding(.horizontal, isTight ? 10 : isBrief ? 12 : 14)
+            .frame(minHeight: isBrief ? 48 : isTight ? 54 : 60)
             .background(isOutline ? Color.plate : fill, in: shape)
             .overlay { if isOutline { shape.stroke(fill, lineWidth: 4) } }
             .overlay { if isPlaying { shape.stroke(Color.ink, lineWidth: 5) } }
@@ -199,17 +207,21 @@ struct BlockView: View {
             let less = ladder.last { $0 < value }
             let more = ladder.first { $0 > value }
             key("−", spoken: "Less") { less.map(set) }.disabled(less == nil)
-            Text(title).monospacedDigit().frame(minWidth: 52)
+            Text(title).monospacedDigit().frame(minWidth: isTight ? 40 : 52)
             key("+", spoken: "More") { more.map(set) }.disabled(more == nil)
         } else {
             chip(title)
         }
     }
 
-    private func chip(_ title: String) -> some View {
+    @ViewBuilder private func chip(_ title: String) -> some View {
+        if !isBrief { choice(title) }
+    }
+
+    private func choice(_ title: String) -> some View {
         Text(title)
             .foregroundStyle(Color.onBlock)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, isTight ? 8 : 12)
             .frame(minWidth: 44, minHeight: 44)
             .background(.white.opacity(0.6), in: .rect(cornerRadius: 12))
             .background(isOutline ? fill : .clear, in: .rect(cornerRadius: 12))

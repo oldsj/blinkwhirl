@@ -1,4 +1,4 @@
-import BlinkCore
+import CircuitsCore
 @preconcurrency import CoreBluetooth
 import Foundation
 import Observation

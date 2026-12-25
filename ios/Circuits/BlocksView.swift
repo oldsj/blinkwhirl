@@ -1,4 +1,4 @@
-import BlinkCore
+import CircuitsCore
 import SwiftUI
 
 /// The palette on one side, the program on the other, and blocks dragged between them.
@@ -17,7 +17,6 @@ struct BlocksView: View {
 
     @Environment(Controller.self) private var controller
     @Environment(Library.self) private var library
-    @Environment(\.horizontalSizeClass) private var width
     @State private var drag: Drag?
     @State private var frames: [UInt32: CGRect] = [:]
     @State private var canvas = CGRect.zero
@@ -31,36 +30,43 @@ struct BlocksView: View {
         .repeat(times: 3), .random,
     ]
 
-    private var rows: [Row] { (try? BlinkCore.rows(program: library.program)) ?? [] }
+    private var rows: [Row] { (try? CircuitsCore.rows(program: library.program)) ?? [] }
 
     var body: some View {
+        GeometryReader { space in
+            board(isWide: space.size.width >= 600, isBrief: space.size.width < 800 || space.size.height < 470)
+        }
+    }
+
+    /// Wide has the palette beside the program. Brief shows its blocks without their choices.
+    private func board(isWide: Bool, isBrief: Bool) -> some View {
         let layout =
-            width == .regular
-            ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 12))
-        layout {
-            if width == .regular { palette }
+            isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 10))
+        return layout {
+            if isWide { palette(isWide: isWide, isBrief: isBrief) }
             VStack(spacing: 0) {
                 ProgramBar()
                 program
             }
             .background(Color.plate.opacity(0.75), in: .rect(cornerRadius: 28))
-            if width != .regular { palette }
+            if !isWide { palette(isWide: isWide, isBrief: isBrief) }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .coordinateSpace(Self.space)
         .overlay(alignment: .topLeading) { floating }
+        .environment(\.isTight, !isWide)
     }
 
     // MARK: The palette
 
-    private var palette: some View {
+    private func palette(isWide: Bool, isBrief: Bool) -> some View {
         let layout =
-            width == .regular
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(FlowLayout(spacing: 8))
+            isWide
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: isBrief ? 8 : 12)) : AnyLayout(FlowLayout(spacing: 8))
         return layout {
             ForEach(Self.palette, id: \.self) { block in
-                BlockView(block: block)
+                BlockView(block: block, isBrief: isBrief)
                     .fixedSize()
                     .contentShape(.rect)
                     .onTapGesture { add(block) }
@@ -71,8 +77,8 @@ struct BlocksView: View {
                     .accessibilityAction { add(block) }
             }
         }
-        .padding(14)
-        .frame(maxWidth: width == .regular ? nil : .infinity, maxHeight: width == .regular ? .infinity : nil, alignment: .top)
+        .padding(isBrief ? 10 : 14)
+        .frame(maxWidth: isWide ? nil : .infinity, maxHeight: isWide ? .infinity : nil, alignment: .top)
         .background(Color.plate, in: .rect(cornerRadius: 28))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.space) } action: { paletteFrame = $0 }
         .overlay {
@@ -95,7 +101,8 @@ struct BlocksView: View {
 
     private var program: some View {
         ScrollViewReader { scroll in
-            ScrollView {
+            // Sideways too, for blocks deep inside others on a narrow screen.
+            ScrollView([.vertical, .horizontal]) {
                 let rows = rows
                 let held = drag?.moving.flatMap { id in rows.first { $0.step.id == id } }
                 VStack(alignment: .leading, spacing: 0) {
@@ -104,10 +111,11 @@ struct BlocksView: View {
                     }
                     if rows.isEmpty { emptyHint }
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(minWidth: canvas.width, minHeight: canvas.height, alignment: .topLeading)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .scrollBounceBehavior(.basedOnSize, axes: [.vertical, .horizontal])
             .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.space) } action: { canvas = $0 }
             .onChange(of: controller.playing) { _, playing in
                 if let playing { withAnimation(.easeOut(duration: 0.15)) { scroll.scrollTo(playing) } }
@@ -118,7 +126,7 @@ struct BlocksView: View {
                 Task {
                     // Once it has been laid out.
                     try? await Task.sleep(for: .milliseconds(50))
-                    withAnimation { scroll.scrollTo(added, anchor: .bottom) }
+                    withAnimation { scroll.scrollTo(added, anchor: .bottomLeading) }
                 }
             }
         }
@@ -148,7 +156,7 @@ struct BlocksView: View {
         Text("Drag a block here, or tap one.")
             .font(.rounded(.title3))
             .foregroundStyle(drag?.gap == nil ? Color.quiet : Color.link)
-            .frame(maxWidth: .infinity, minHeight: 160)
+            .frame(minWidth: max(0, canvas.width - 28), minHeight: 120)
     }
 
     /// Shows where a block will land. It sits as far in as the block would.

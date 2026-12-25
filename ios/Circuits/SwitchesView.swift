@@ -1,30 +1,39 @@
-import BlinkCore
+import CircuitsCore
 import SwiftUI
 
 /// Five big switches, grouped the way the controller works: each pair shares one level, and A has none.
 struct SwitchesView: View {
     @Environment(Controller.self) private var controller
-    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
+        GeometryReader { space in
+            switches(isWide: space.size.width >= 600)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func switches(isWide: Bool) -> some View {
         let layout =
-            width == .regular
-            ? AnyLayout(HStackLayout(alignment: .top, spacing: 20)) : AnyLayout(VStackLayout(spacing: 12))
-        layout {
-            group(.d1d2)
-            group(.d3d4)
-            plate {
-                OutputSwitch(output: .a)
-                Text("On or off only")
-                    .font(.rounded(.subheadline, .medium))
-                    .foregroundStyle(Color.quiet)
-                    .frame(minHeight: width == .regular ? 56 : 0)
+            isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 12))
+        return layout {
+            HStack(spacing: isWide ? 16 : 12) {
+                group(.d1d2)
+                group(.d3d4)
             }
-            .frame(maxWidth: width == .regular ? 190 : .infinity)
+            plate {
+                OutputSwitch(output: .a, isFlat: !isWide)
+                if isWide {
+                    Text("On or off only")
+                        .font(.rounded(.subheadline, .medium))
+                        .foregroundStyle(Color.quiet)
+                        .frame(minHeight: 56)
+                }
+            }
+            .frame(maxWidth: isWide ? 170 : .infinity)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
-        .frame(maxWidth: 1100, maxHeight: width == .regular ? 460 : 720)
+        .frame(maxWidth: 1100, maxHeight: isWide ? 460 : 620)
         .disabled(controller.status != .connected)
         .opacity(controller.status == .connected ? 1 : 0.5)
         .animation(.easeOut(duration: 0.2), value: controller.status)
@@ -32,7 +41,7 @@ struct SwitchesView: View {
 
     private func group(_ pair: Pair) -> some View {
         plate {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 ForEach(pair.outputs, id: \.self) { OutputSwitch(output: $0) }
             }
             LevelSwitch(level: controller.outputs[pair], name: pair.name) { controller.set(pair, to: $0) }
@@ -48,20 +57,25 @@ struct SwitchesView: View {
 
 private struct OutputSwitch: View {
     let output: Output
+    /// As one line, where it's short of height.
+    var isFlat = false
     @Environment(Controller.self) private var controller
 
     var body: some View {
         let on = controller.outputs[output]
+        let layout = isFlat ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 10))
         Button {
             controller.set(output, on: !on)
         } label: {
-            VStack(spacing: 12) {
+            layout {
                 Lamp(color: on ? .white : output.color, on: on, level: controller.outputs.level(of: output), size: 44)
                 Text(output.name).font(.rounded(.largeTitle, .black))
                 Text(on ? "ON" : "OFF").font(.rounded(.headline))
             }
             .foregroundStyle(on ? Color.onBlock : Color.ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: isFlat ? 84 : .infinity)
             .background(on ? output.color : Color.base, in: .rect(cornerRadius: 22))
             .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(output.color, lineWidth: 5) }
             .contentShape(.rect)

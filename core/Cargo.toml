@@ -1,5 +1,5 @@
 [package]
-name = "blink-core"
+name = "circuits-core"
 description = "Programs, the runner and the controller's commands"
 version.workspace = true
 edition.workspace = true
