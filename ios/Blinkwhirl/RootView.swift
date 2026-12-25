@@ -118,11 +118,9 @@ struct ToyPanel: View {
             .background(Color.base, in: .rect(cornerRadius: 20))
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Pretend controller")
         .accessibilityValue(status)
         .accessibilityHint(controller.status == .disconnected ? "Connects" : "Disconnects")
-        .accessibilityAddTraits(.isButton)
     }
 
     private var status: String {

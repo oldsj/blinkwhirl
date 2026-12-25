@@ -97,7 +97,7 @@ struct Lamp: View {
         Circle()
             .fill(on ? color : Color.peg)
             .overlay { Circle().fill(.white.opacity(on ? (level == .high ? 0.65 : 0.15) : 0)).padding(size * 0.22) }
-            .overlay { Circle().strokeBorder(Color.onBlock.opacity(on ? 0.35 : 0.15), lineWidth: 2) }
+            .overlay { Circle().strokeBorder(on ? Color.onBlock.opacity(0.35) : Color.quiet.opacity(0.6), lineWidth: 2) }
             .frame(width: size, height: size)
             .shadow(color: color.opacity(on ? (level == .high ? 0.95 : 0.4) : 0), radius: size * 0.4)
     }

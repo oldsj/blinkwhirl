@@ -68,7 +68,6 @@ private struct OutputSwitch: View {
         }
         .buttonStyle(Press())
         .sensoryFeedback(.impact, trigger: on)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(output.name)
         .accessibilityValue(on ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
@@ -104,10 +103,8 @@ struct LevelSwitch: View {
         }
         .buttonStyle(.plain)
         .animation(.snappy(duration: 0.2), value: level)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Level of \(name)")
         .accessibilityValue(level == .high ? "High" : "Low")
-        .accessibilityAddTraits(.isButton)
     }
 
     private func place(_ letter: String, _ place: Level) -> some View {

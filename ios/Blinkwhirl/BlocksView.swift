@@ -12,6 +12,7 @@ struct BlocksView: View {
         let grip: CGSize
         /// Where it would land. Nil when it isn't over the program.
         var gap: Int?
+        var isOverPalette = false
     }
 
     @Environment(Controller.self) private var controller
@@ -20,6 +21,9 @@ struct BlocksView: View {
     @State private var drag: Drag?
     @State private var frames: [UInt32: CGRect] = [:]
     @State private var canvas = CGRect.zero
+    @State private var paletteFrame = CGRect.zero
+    /// The block a tap has just added at the end, which may be out of sight.
+    @State private var added: UInt32?
 
     private nonisolated static var space: NamedCoordinateSpace { .named("blocks") }
     private static let palette: [Block] = [
@@ -70,6 +74,7 @@ struct BlocksView: View {
         .padding(14)
         .frame(maxWidth: width == .regular ? nil : .infinity, maxHeight: width == .regular ? .infinity : nil, alignment: .top)
         .background(Color.plate, in: .rect(cornerRadius: 28))
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.space) } action: { paletteFrame = $0 }
         .overlay {
             if drag?.moving != nil {
                 RoundedRectangle(cornerRadius: 28)
@@ -78,7 +83,7 @@ struct BlocksView: View {
                         Label("Drop here to remove", systemImage: "trash.fill")
                             .font(.rounded(.headline))
                             .multilineTextAlignment(.center)
-                            .foregroundStyle(drag?.gap == nil ? Color.stop : Color.quiet)
+                            .foregroundStyle(drag?.isOverPalette == true ? Color.stop : Color.quiet)
                             .padding()
                     }
                     .allowsHitTesting(false)
@@ -107,9 +112,14 @@ struct BlocksView: View {
             .onChange(of: controller.playing) { _, playing in
                 if let playing { withAnimation(.easeOut(duration: 0.15)) { scroll.scrollTo(playing) } }
             }
-            .onChange(of: library.program.steps.count) { before, after in
-                // A tapped block lands at the end, which may be out of sight.
-                if after > before, let last = library.program.steps.last { withAnimation { scroll.scrollTo(last.id) } }
+            .onChange(of: added) { _, added in
+                guard let added else { return }
+                self.added = nil
+                Task {
+                    // Once it has been laid out.
+                    try? await Task.sleep(for: .milliseconds(50))
+                    withAnimation { scroll.scrollTo(added, anchor: .bottom) }
+                }
             }
         }
     }
@@ -200,8 +210,8 @@ struct BlocksView: View {
                     drag = Drag(moving: row?.step.id, rows: held(), finger: touch.location, grip: grip)
                 }
                 drag?.finger = touch.location
-                let gap = gap(at: touch.location)
-                if drag?.gap != gap { drag?.gap = gap }
+                drag?.gap = gap(at: touch.location)
+                drag?.isOverPalette = paletteFrame.contains(touch.location)
             }
             .onEnded { _ in drop() }
     }
@@ -220,7 +230,9 @@ struct BlocksView: View {
         self.drag = nil
         switch (drag.moving, drag.gap) {
         case (let id?, let gap?): move(id, to: gap)
-        case (let id?, nil): changeProgram { try remove(program: $0, id: id) }
+        case (let id?, nil):
+            // Anywhere else, it goes back to where it was.
+            if drag.isOverPalette { changeProgram { try remove(program: $0, id: id) } }
         case (nil, let gap?):
             guard let block = drag.rows.first?.step.block else { return }
             changeProgram { try insert(program: $0, gap: UInt32(gap), block: block) }
@@ -232,6 +244,7 @@ struct BlocksView: View {
 
     private func add(_ block: Block) {
         changeProgram { try insert(program: $0, gap: UInt32($0.steps.count), block: block) }
+        added = library.program.steps.last?.id
     }
 
     private func edit(_ row: Row, to block: Block) {

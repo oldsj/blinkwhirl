@@ -14,6 +14,7 @@ enum LinkEvent {
 protocol Link: AnyObject {
     var onEvent: (LinkEvent) -> Void { get set }
     func connect()
+    /// Everything sent before this still goes out first, because the last command is the one that turns it all off.
     func disconnect()
     func send(_ command: Data)
 }
@@ -33,10 +34,10 @@ final class PretendLink: Link {
     }
 
     func disconnect() {
-        work?.cancel()
-        work = nil
-        lamps = .off
-        onEvent(.disconnected)
+        then(after: .zero) {
+            $0.lamps = .off
+            $0.onEvent(.disconnected)
+        }
     }
 
     func send(_ command: Data) {
@@ -51,7 +52,7 @@ final class PretendLink: Link {
     private func then(after delay: Duration, _ act: @escaping @MainActor (PretendLink) -> Void) {
         work = Task { [weak self, work] in
             await work?.value
-            do { try await Task.sleep(for: delay) } catch { return }
+            try? await Task.sleep(for: delay)
             if let self { act(self) }
         }
     }
