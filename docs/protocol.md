@@ -16,24 +16,42 @@ Each fact below says where it comes from. Only what is marked **seen on a real o
 | A is on or off, about 4 V, and too weak for the motor | Manual, p. 33, 35 |
 | It has no inputs | Manual, p. 13 |
 | Starting the motor on weak batteries can reset it, which ends the connection | Manual, p. 7 |
-| Services, characteristics and commands | **Unknown** |
+| It advertises the service `FFE0` and, on the one we looked at, the name "SCCSCC" | **Seen on a real one**, 2026-12-25 |
+| Its only service besides the standard `1800` and `1801` is `FFE0`. That has one characteristic, `FFE1`: read, write, write without response, notify, indicate | **Seen on a real one**, 2026-12-25 |
+| It is an HM-10 Bluetooth module, or a close relative | Our reading, see below |
+| Commands | **Unknown** |
 | Whether outputs go off by themselves when the connection ends | **Unknown** |
+
+## The Bluetooth module inside
+
+What the controller advertises is what the [HM-10 datasheet](https://people.ece.cornell.edu/land/courses/ece4760/PIC32/uart/HM10/DSD%20TECH%20HM-10%20datasheet.pdf)
+describes: `FFE0` with `FFE1`, manufacturer data that starts with `HM` followed by the module's address, and service
+data under `B000`. The blue light that flashes, then stays on, matches too. If that is right, the datasheet tells us
+three things that matter here:
+
+- What is written to `FFE1` either goes on to another chip in the controller, or switches the module's own pins with
+  text commands that start with `AT`. Which of the two Elenco used is unknown.
+- **`FFE1` can also take settings.** In some modes the module accepts any `AT` command over the air, including ones that
+  change its name, speed or mode for good. So a made-up message could break a controller, even on the right
+  characteristic.
+- One message holds at most 20 bytes.
+
+The manufacturer data holds the module's own address, so it never belongs in this repository.
 
 ## Rules for finding out
 
 - Look at traffic between your own controller and your own phone. Don't take Elenco's app apart.
 - Read anything. Write only bytes that Elenco's app was seen to send, to the characteristic it sent them to.
-- Never write to a firmware-update characteristic, or to one whose purpose is unknown. The controller's name is stored
-  in it, so at least one characteristic changes a setting.
+- Never write to a firmware-update characteristic, or to one whose purpose is unknown.
+- Never send a message that starts with `AT` unless Elenco's app was seen to send exactly that to switch an output.
 - Recordings hold device identifiers and names. Keep them out of this repository, and write down only the commands.
 
 ## To find out first
 
-1. The services and characteristics, and which of them can be written, read or notify.
-2. What Elenco's app sends for each switch, on and off, at L and at H, and for its own timed blocks.
-3. Whether a command can carry a time. If so, the app could keep sending short ones, and a motor would stop by itself
+1. What Elenco's app sends for each switch, on and off, at L and at H, and for its own timed blocks.
+2. Whether a command can carry a time. If so, the app could keep sending short ones, and a motor would stop by itself
    if the iPad went away.
-4. What the outputs do when the app is closed, and when the iPad goes out of reach.
+3. What the outputs do when the app is closed, and when the iPad goes out of reach.
 
 ## The pretend controller
 
