@@ -15,7 +15,7 @@ supported by Elenco, and contains none of Elenco's code, artwork, sounds or text
 
 ## Build it
 
-You need a Mac with Xcode 27, [rustup](https://rustup.rs) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+You need a Mac with Xcode 26 or later, [rustup](https://rustup.rs) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
 make app     # builds the Rust core and the app, for the simulator
