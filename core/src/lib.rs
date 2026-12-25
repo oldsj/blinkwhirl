@@ -15,7 +15,7 @@ pub use program::{
     Block, Container, Program, ProgramError, Row, Step, change, insert, move_to, program_from_json,
     program_to_json, remove, rows,
 };
-pub use protocol::{Protocol, decode_pretend};
+pub use protocol::{Protocol, decode_pretend, is_answer, is_sc_controller, outputs_after};
 pub use session::{Session, SessionError, Update};
 
 uniffi::setup_scaffolding!();

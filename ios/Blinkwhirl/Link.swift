@@ -9,9 +9,17 @@ enum LinkEvent {
     case written(Bool)
 }
 
+/// Why a link can't even look for a controller. Only a person can change these.
+enum LinkObstacle {
+    case bluetoothOff, notAllowed, noBluetooth
+}
+
 /// The way to a controller. It carries commands and knows nothing about what they mean.
 @MainActor
 protocol Link: AnyObject {
+    /// What the controller says it's doing, not what the app meant.
+    var lamps: Outputs { get }
+    var obstacle: LinkObstacle? { get }
     var onEvent: (LinkEvent) -> Void { get set }
     func connect()
     /// Everything sent before this still goes out first, because the last command is the one that turns it all off.
@@ -23,8 +31,8 @@ protocol Link: AnyObject {
 @MainActor
 @Observable
 final class PretendLink: Link {
-    /// What its lamps show: what it understood from the commands, not what the app meant.
     private(set) var lamps = Outputs.off
+    let obstacle: LinkObstacle? = nil
 
     @ObservationIgnored var onEvent: (LinkEvent) -> Void = { _ in }
     @ObservationIgnored private var work: Task<Void, Never>?

@@ -2,9 +2,9 @@
 
 An iPad app for children to switch lights and motors on and off, and to program them with blocks.
 
-It is being written to work with the Bluetooth controller in the Snap Circuits® coding kits. **It can't talk to the
-real controller yet:** its Bluetooth commands aren't published, and they are still being worked out
-([what is known so far](docs/protocol.md)). Until then the app drives a pretend controller on the screen.
+It is being written to work with the Bluetooth controller in the Snap Circuits® coding kits. That controller's commands
+aren't published, so they were recorded from a real one: [what is known](docs/protocol.md). **The app itself hasn't been
+tried on a real controller yet.** It also has a pretend one on the screen.
 
 - Five switches, a low/high level for the outputs that have one, and a Stop button that turns everything off.
 - Programs made of blocks: on, off, level, wait, repeat and random.

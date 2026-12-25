@@ -50,6 +50,16 @@ impl Outputs {
         level_d3d4: Level::High,
     };
 
+    pub fn get(&self, output: Output) -> bool {
+        match output {
+            Output::D1 => self.d1,
+            Output::D2 => self.d2,
+            Output::D3 => self.d3,
+            Output::D4 => self.d4,
+            Output::A => self.a,
+        }
+    }
+
     pub fn set(&mut self, output: Output, on: bool) {
         match output {
             Output::D1 => self.d1 = on,
