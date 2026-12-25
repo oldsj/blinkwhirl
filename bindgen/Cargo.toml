@@ -1,0 +1,13 @@
+[package]
+name = "bindgen"
+description = "Writes the Swift side of blink-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+uniffi = { workspace = true, features = ["cli"] }
+
+[lints]
+workspace = true
