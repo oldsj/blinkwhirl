@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-app=build/Build/Products/Debug-iphonesimulator/Blinkwhirl.app
+app=build/Build/Products/Debug-iphonesimulator/Circuits.app
 id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
 ipad=$(xcrun simctl list devices available | sed -n 's/^ *iPad.*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)
 

@@ -1,53 +1,57 @@
-# Writes Blinkwhirl.xcodeproj, which git ignores: `make project`.
-name: Blinkwhirl
+# Writes Circuits.xcodeproj, which git ignores: `make project`.
+name: Circuits
 options:
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
 configFiles:
-  Debug: Config/Blinkwhirl.xcconfig
-  Release: Config/Blinkwhirl.xcconfig
+  Debug: Config/Circuits.xcconfig
+  Release: Config/Circuits.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
-    TARGETED_DEVICE_FAMILY: "2"
+    TARGETED_DEVICE_FAMILY: "1,2"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 packages:
-  BlinkCore:
-    path: BlinkCore
+  CircuitsCore:
+    path: CircuitsCore
 targets:
-  Blinkwhirl:
+  Circuits:
     type: application
     platform: iOS
     sources:
-      - Blinkwhirl
+      - Circuits
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
-      - package: BlinkCore
+      - package: CircuitsCore
     info:
-      path: Blinkwhirl/Info.plist
+      path: Circuits/Info.plist
       properties:
-        CFBundleDisplayName: Blinkwhirl
+        CFBundleDisplayName: Circuits
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         # Only Apple's own Bluetooth encryption.
         ITSAppUsesNonExemptEncryption: false
-        NSBluetoothAlwaysUsageDescription: Blinkwhirl uses Bluetooth to switch your controller's lights, sounds and motor.
+        NSBluetoothAlwaysUsageDescription: Circuits uses Bluetooth to switch your controller's lights, sounds and motor.
         UIRequiresFullScreen: false
         UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
 schemes:
-  Blinkwhirl:
+  Circuits:
     build:
       targets:
-        Blinkwhirl: all
+        Circuits: all

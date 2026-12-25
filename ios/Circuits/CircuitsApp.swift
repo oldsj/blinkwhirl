@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct BlinkwhirlApp: App {
+struct CircuitsApp: App {
     @State private var controller = Controller()
     @State private var library = Library()
     @Environment(\.scenePhase) private var phase

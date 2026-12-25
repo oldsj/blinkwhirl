@@ -1,8 +1,8 @@
-import BlinkCore
+import CircuitsCore
 import Foundation
 import Observation
 
-/// The programs on this iPad, each in its own file, saved at every change.
+/// The programs on this device, each in its own file, saved at every change.
 @MainActor
 @Observable
 final class Library {

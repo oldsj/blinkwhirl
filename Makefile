@@ -8,12 +8,12 @@ export PATH := $(HOME)/.cargo/bin:/opt/homebrew/opt/rustup/bin:$(PATH)
 check: ## Format, lint and tests of the Rust core
 	cargo fmt --check
 	cargo clippy --quiet --all-targets --locked
-	cargo test --quiet --package blink-core --locked
+	cargo test --quiet --package circuits-core --locked
 
 fix:
 	cargo fmt
 
-core: ## The Rust core for iPad and simulator
+core: ## The Rust core for devices and the simulator
 	scripts/build-core.sh
 
 project: core
@@ -22,5 +22,5 @@ project: core
 app: ## Builds the app for the simulator
 	scripts/build-core.sh sim
 	cd ios && xcodegen generate --quiet
-	xcodebuild -quiet -project ios/Blinkwhirl.xcodeproj -scheme Blinkwhirl -configuration Debug \
+	xcodebuild -quiet -project ios/Circuits.xcodeproj -scheme Circuits -configuration Debug \
 		-destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 build

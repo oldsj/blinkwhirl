@@ -1,4 +1,4 @@
-import BlinkCore
+import CircuitsCore
 import SwiftUI
 
 /// The open program's name, the other programs, and undo.

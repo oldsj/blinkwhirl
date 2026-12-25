@@ -1,4 +1,4 @@
-//! Everything in Blinkwhirl that isn't a screen or a radio: the program a child builds, the runner that
+//! Everything in Circuits that isn't a screen or a radio: the program a child builds, the runner that
 //! plays it, and the commands sent to the controller.
 //!
 //! Nothing here reads a clock, starts a thread or talks to Bluetooth. The app passes in the time and what

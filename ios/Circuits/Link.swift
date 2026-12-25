@@ -1,4 +1,4 @@
-import BlinkCore
+import CircuitsCore
 import Foundation
 import Observation
 
