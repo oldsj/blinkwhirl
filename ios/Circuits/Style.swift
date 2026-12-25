@@ -19,6 +19,8 @@ extension Color {
     /// Only for Stop. No output is red.
     static let stop = Color(0xD3213A)
     static let link = Color(0x2D7FF9)
+    /// The controller's own blue.
+    static let board = Color(light: 0x49B0E3, dark: 0x3A93C2)
 }
 
 private extension UIColor {
