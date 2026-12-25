@@ -35,6 +35,10 @@ struct RootView: View {
         .background { PegBoard() }
     }
 
+    private var kind: Binding<Controller.Kind> {
+        Binding { controller.kind } set: { controller.use($0) }
+    }
+
     private func tab(_ tab: Screen) -> some View {
         Button {
             screen = tab
@@ -54,6 +58,16 @@ struct RootView: View {
     private var bottomBar: some View {
         HStack(spacing: 12) {
             ToyPanel()
+            Menu {
+                Picker("Controller", selection: kind) {
+                    Text("Real controller").tag(Controller.Kind.real)
+                    Text("Pretend controller").tag(Controller.Kind.pretend)
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.title2.bold()).frame(width: 44, height: 64).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Choose a controller")
             Spacer(minLength: 0)
             if screen == .blocks {
                 Button {
@@ -94,7 +108,7 @@ struct ToyPanel: View {
                 statusLight
                 if width == .regular {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Pretend controller").font(.rounded(.headline))
+                        Text(name).font(.rounded(.headline))
                         Text(status).font(.rounded(.subheadline, .medium)).foregroundStyle(Color.quiet)
                     }
                     .fixedSize()
@@ -118,15 +132,23 @@ struct ToyPanel: View {
             .background(Color.base, in: .rect(cornerRadius: 20))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Pretend controller")
+        .accessibilityLabel(name)
         .accessibilityValue(status)
         .accessibilityHint(controller.status == .disconnected ? "Connects" : "Disconnects")
     }
 
+    private var name: String { controller.kind == .real ? "My controller" : "Pretend controller" }
+
     private var status: String {
-        switch controller.status {
+        switch controller.link.obstacle {
+        case .bluetoothOff: return "Turn on Bluetooth"
+        case .notAllowed: return "Allow Bluetooth in Settings"
+        case .noBluetooth: return "No Bluetooth here"
+        case nil: break
+        }
+        return switch controller.status {
         case .disconnected: "Tap to connect"
-        case .connecting: "Connecting…"
+        case .connecting: controller.kind == .real ? "Looking for it…" : "Connecting…"
         case .connected: "Connected"
         }
     }

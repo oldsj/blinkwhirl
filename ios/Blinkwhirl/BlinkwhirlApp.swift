@@ -15,8 +15,7 @@ struct BlinkwhirlApp: App {
         .onChange(of: phase, initial: true) { _, phase in
             switch phase {
             case .active: controller.connect()
-            // Nobody is watching the toy from here any more.
-            case .background: controller.stop()
+            case .background: controller.leave()
             default: break
             }
         }

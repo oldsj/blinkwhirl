@@ -8,32 +8,93 @@ import UIKit
 @Observable
 final class Controller {
     enum Status { case disconnected, connecting, connected }
+    enum Kind: String { case real, pretend }
 
+    private(set) var kind: Kind
     private(set) var status = Status.disconnected
     private(set) var outputs = Outputs.off
     /// The block being played, by id.
     private(set) var playing: UInt32?
     private(set) var isPlaying = false
-    let link = PretendLink()
+    private(set) var link: any Link
 
-    @ObservationIgnored private let session = Session(protocol: .pretend)
+    @ObservationIgnored private var session: Session
+    /// Someone wants to be connected, so a lost connection is looked for again.
+    @ObservationIgnored private var wanted = false
+    /// Time from iPadOS to turn everything off after the app has gone to the background.
+    @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private let clock = ContinuousClock()
     @ObservationIgnored private let start = ContinuousClock.now
     @ObservationIgnored private var alarm: Task<Void, Never>?
 
     init() {
+        #if targetEnvironment(simulator)
+            let usual = Kind.pretend
+        #else
+            let usual = Kind.real
+        #endif
+        let kind = UserDefaults.standard.string(forKey: "controller").flatMap(Kind.init) ?? usual
+        self.kind = kind
+        (link, session) = Self.make(kind)
         link.onEvent = { [weak self] event in self?.handle(event) }
     }
 
+    private static func make(_ kind: Kind) -> (any Link, Session) {
+        switch kind {
+        case .real: (ToyLink(), Session(protocol: .scController))
+        case .pretend: (PretendLink(), Session(protocol: .pretend))
+        }
+    }
+
+    func use(_ kind: Kind) {
+        guard kind != self.kind else { return }
+        UserDefaults.standard.set(kind.rawValue, forKey: "controller")
+        next = kind
+        wanted = true
+        if status == .disconnected { change() } else { hangUp() }
+    }
+
+    /// The other kind, while this one is still being turned off.
+    @ObservationIgnored private var next: Kind?
+
+    private func change() {
+        if let next {
+            link.onEvent = { _ in }
+            kind = next
+            (link, session) = Self.make(next)
+            link.onEvent = { [weak self] event in self?.handle(event) }
+        }
+        next = nil
+        if wanted { connect() }
+    }
+
     func connect() {
+        wanted = true
         guard status == .disconnected else { return }
         status = .connecting
         link.connect()
     }
 
     func disconnect() {
+        wanted = false
+        hangUp()
+    }
+
+    private func hangUp() {
         stop()
         link.disconnect()
+    }
+
+    /// Nobody is watching the toy from here any more: turn it all off and let go of it.
+    func leave() {
+        guard status != .disconnected, extraTime == .invalid else { return }
+        extraTime = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
+        disconnect()
+    }
+
+    private func endExtraTime() {
+        UIApplication.shared.endBackgroundTask(extraTime)
+        extraTime = .invalid
     }
 
     func stop() { apply(session.stop()) }
@@ -53,6 +114,8 @@ final class Controller {
         case .disconnected:
             status = .disconnected
             apply(session.disconnected())
+            if extraTime != .invalid { endExtraTime() }
+            change()
         case .written(let ok):
             apply(session.written(ok: ok))
         }

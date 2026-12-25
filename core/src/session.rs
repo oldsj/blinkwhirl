@@ -92,7 +92,12 @@ impl Session {
         let mut state = self.lock();
         state.runner = None;
         state.outputs.all_off();
-        let send = state.tell();
+        let commands = state.protocol.encode_stop(&state.outputs);
+        let send = state.sent(commands);
+        // Stopping says nothing about the levels, so one that was still waiting to be sent still is.
+        if let Some(told) = &mut state.told {
+            told.all_off();
+        }
         Update {
             send,
             ..state.update()
@@ -184,14 +189,11 @@ impl State {
         }
     }
 
-    /// Tells the controller what to do, even while it's still busy with the last thing.
-    fn tell(&mut self) -> Vec<Vec<u8>> {
+    fn sent(&mut self, commands: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
         if !self.connected {
             return Vec::new();
         }
-        let commands = self.protocol.encode(&self.outputs);
         self.unwritten += commands.len();
-        self.told = Some(self.outputs);
         commands
     }
 
@@ -202,7 +204,9 @@ impl State {
         let send = if broken || self.unwritten > 0 || self.told == Some(self.outputs) {
             Vec::new()
         } else {
-            self.tell()
+            let commands = self.protocol.encode(self.told.as_ref(), &self.outputs);
+            self.told = Some(self.outputs);
+            self.sent(commands)
         };
         Update {
             send,
@@ -370,6 +374,18 @@ mod tests {
         let off = received(&session.stop()).unwrap();
         assert!(!off.any_on());
         assert_eq!(off.level_d1d2, Level::Low);
+    }
+
+    #[test]
+    fn stop_does_not_lose_a_level_that_was_waiting() {
+        let session = Session::new(Protocol::ScController);
+        let mut on_their_way = session.connected().send.len();
+        assert!(session.set_level(Pair::D1D2, Level::Low).send.is_empty());
+        on_their_way += session.stop().send.len();
+        let sent: Vec<_> = (0..on_their_way)
+            .flat_map(|_| session.written(true).send)
+            .collect();
+        assert_eq!(sent, [b"AT+PIO60"]);
     }
 
     #[test]
