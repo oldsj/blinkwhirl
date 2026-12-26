@@ -59,7 +59,8 @@ struct BlockRow: View {
             .frame(width: 150, height: 24)
             .padding(.bottom, 3)
         }
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(container == .repeat ? "End of Repeat" : "End of Pick one")
     }
 }
 

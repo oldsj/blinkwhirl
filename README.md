@@ -8,7 +8,11 @@ tried on a real controller yet.** It also has a pretend one on the screen.
 
 - Five switches, a low/high level for the outputs that have one, and a Stop button that turns everything off.
 - Programs made of blocks: on, off, level, wait, repeat and random.
-- No accounts, no ads, no tracking. Nothing leaves the device.
+- No accounts, no ads, no tracking. The app talks to the controller and to nothing else. Backups of your device may
+  include the programs.
+
+**Two things to know about Stop.** In some circuits off is not silent: in project 17 of the kit, a sound plays until
+D3 is on. And while the connection is lost, the app can't turn anything off. Use the green slide switch in the circuit.
 
 Snap Circuits® is a trademark of Elenco Electronics. Circuits is an independent project. It is not made, endorsed or
 supported by Elenco, and contains none of Elenco's code, artwork, sounds or text.
@@ -22,9 +26,12 @@ make app     # builds the Rust core and the app, for the simulator
 make check   # format, lint and tests of the Rust core
 ```
 
-To open it in Xcode: `make project`, then `open ios/Circuits.xcodeproj`. To run it on your own iPhone or iPad, copy
-`ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig` and fill in your team and a bundle ID of your own.
-Then see `scripts/device.sh`, or `scripts/other-mac.sh` if the device is plugged into another Mac.
+To open it in Xcode: `make project`, then `open ios/Circuits.xcodeproj`. Xcode doesn't build the Rust core, so run
+`make project` again after changing it, and after `make app`, which builds the core for the simulator only.
+
+To run it on your own iPhone or iPad, copy `ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig` and fill
+in your team and a bundle ID of your own. Then see `scripts/device.sh`, or `scripts/other-mac.sh` if the device is
+plugged into another Mac.
 
 ## License
 

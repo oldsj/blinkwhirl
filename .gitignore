@@ -16,4 +16,12 @@ xcuserdata/
 *.pklg
 *.btsnoop
 *.pcap*
+*.pklg.zip
+*.btsnoop.zip
 sysdiagnose_*
+
+# Signing keys, certificates and profiles.
+*.p8
+*.p12
+*.cer
+*.mobileprovision

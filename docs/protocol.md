@@ -1,8 +1,9 @@
 # What is known about the controller
 
-The SC Controller (U33) is the Bluetooth module in the Snap Circuits® coding kits. Its commands aren't published:
-a search of GitHub, the FCC filing, the manual and the web on 2026-12-25 found none. The ones below come from
-recording what the kit's own app sent to one controller that day, and what the controller answered.
+The SC Controller (U33) is the Bluetooth module in the Snap Circuits® coding kits. We know of no description of its
+commands. An altered copy of the kit's own app, on GitHub since 2022, holds them, and nothing here comes from it. The
+ones below come from recording what the kit's own app sent to one controller on 2026-12-25, and what the controller
+answered.
 
 Each fact says where it comes from. Only what is marked **seen on a real one** may be used to send commands.
 
@@ -49,6 +50,8 @@ All of these were **seen on a real one**. What isn't known:
 
 - **Which level is H.** We take `1`, and haven't checked it.
 - What pins 3, A and 9 do. Pins 3 and A look like the switch of the chip that drives each pair.
+
+When an answer doesn't come, Circuits sends what follows connecting once more. The kit's app wasn't seen to do that.
 
 ## The Bluetooth module inside
 
