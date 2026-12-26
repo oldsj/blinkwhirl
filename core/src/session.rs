@@ -20,7 +20,7 @@ pub struct Update {
     pub playing: Option<u32>,
     /// When to call `tick`, on the clock the app passes in. None when no program is playing.
     pub wake_at: Option<u64>,
-    /// Writes keep failing: drop the connection.
+    /// Writes keep failing: drop the connection, after what is in `send`. That is Stop, one last time.
     pub broken: bool,
 }
 
@@ -53,6 +53,8 @@ struct State {
     /// One of those has failed.
     failed: bool,
     failures: u32,
+    /// The app is letting go of the controller, so nothing may be turned on.
+    leaving: bool,
     runner: Option<Runner>,
 }
 
@@ -68,6 +70,7 @@ impl Session {
             unwritten: 0,
             failed: false,
             failures: 0,
+            leaving: false,
             runner: None,
         }))
     }
@@ -88,26 +91,26 @@ impl Session {
     }
 
     /// Turns everything off and ends the program. This doesn't wait for commands that are still on their way.
+    /// The app drops those that haven't left yet and reports them as failed, after this.
     pub fn stop(&self) -> Update {
         let mut state = self.lock();
-        state.runner = None;
-        state.outputs.all_off();
-        let commands = state.protocol.encode_stop(&state.outputs);
-        let send = state.sent(commands);
-        // Stopping says nothing about the levels, so one that was still waiting to be sent still is.
-        if let Some(told) = &mut state.told {
-            told.all_off();
-        }
+        let send = state.stop();
         Update {
             send,
             ..state.update()
         }
     }
 
+    /// Stop, before the app lets go of the controller. After this, nothing goes on until it's connected again.
+    pub fn leave(&self) -> Update {
+        self.lock().leaving = true;
+        self.stop()
+    }
+
     /// A child pressed a switch. That ends the program: two hands on one switch would only confuse.
     pub fn set_output(&self, output: Output, on: bool) -> Update {
         let mut state = self.lock();
-        if state.connected {
+        if state.is_ready() {
             state.runner = None;
             state.outputs.set(output, on);
         }
@@ -116,7 +119,7 @@ impl Session {
 
     pub fn set_level(&self, pair: Pair, level: Level) -> Update {
         let mut state = self.lock();
-        if state.connected {
+        if state.is_ready() {
             state.runner = None;
             state.outputs.set_level(pair, level);
         }
@@ -126,7 +129,7 @@ impl Session {
     /// Plays a program from the start, with everything off. What it leaves on at its end stays on until Stop.
     pub fn play(&self, program: &Program, now: u64, seed: u64) -> Result<Update, SessionError> {
         let mut state = self.lock();
-        if !state.connected {
+        if !state.is_ready() {
             return Err(SessionError::NotConnected);
         }
         state.runner = Some(Runner::new(program, now, seed)?);
@@ -146,16 +149,26 @@ impl Session {
         let mut state = self.lock();
         state.unwritten = state.unwritten.saturating_sub(1);
         state.failed |= !ok;
-        if state.unwritten == 0 {
-            if state.failed {
-                state.failed = false;
-                state.failures += 1;
-                state.told = None;
-            } else {
-                state.failures = 0;
-            }
+        if state.unwritten > 0 {
+            return state.update();
         }
-        state.update()
+        if !state.failed {
+            state.failures = 0;
+            return state.update();
+        }
+        state.failed = false;
+        state.told = None;
+        state.failures += 1;
+        if state.failures != MAX_FAILURES {
+            return state.update();
+        }
+        state.leaving = true;
+        let send = state.stop();
+        state.failures = MAX_FAILURES;
+        Update {
+            send,
+            ..state.update()
+        }
     }
 }
 
@@ -167,6 +180,10 @@ impl Session {
 }
 
 impl State {
+    fn is_ready(&self) -> bool {
+        self.connected && !self.leaving
+    }
+
     fn reset(&mut self) {
         *self = Self {
             protocol: self.protocol,
@@ -176,8 +193,22 @@ impl State {
             unwritten: 0,
             failed: false,
             failures: 0,
+            leaving: false,
             runner: None,
         };
+    }
+
+    fn stop(&mut self) -> Vec<Vec<u8>> {
+        self.runner = None;
+        self.outputs.all_off();
+        // What failed before must not use up the tries that this gets.
+        self.failures = 0;
+        // Stopping says nothing about the levels, so one that was still waiting to be sent still is.
+        if let Some(told) = &mut self.told {
+            told.all_off();
+        }
+        let commands = self.protocol.encode_stop(&self.outputs);
+        self.sent(commands)
     }
 
     fn tick(&mut self, now: u64) {
@@ -388,6 +419,24 @@ mod tests {
         assert_eq!(sent, [b"AT+PIO60"]);
     }
 
+    /// Reports so many commands, and lists what the answers bring, joined up and without `AT+PIO`.
+    fn report(session: &Session, commands: usize, ok: bool) -> (String, Update) {
+        let updates: Vec<_> = (0..commands).map(|_| session.written(ok)).collect();
+        let send = updates.iter().flat_map(|update| update.send.clone());
+        let text = send.map(|c| String::from_utf8(c).unwrap().replace("AT+PIO", ""));
+        (
+            text.collect::<Vec<_>>().join(" "),
+            updates.last().unwrap().clone(),
+        )
+    }
+
+    fn real() -> Session {
+        let session = Session::new(Protocol::ScController);
+        let first = session.connected().send.len();
+        assert_eq!(report(&session, first, true).0, "");
+        session
+    }
+
     #[test]
     fn a_failed_command_is_sent_again_and_stop_too() {
         let session = connected();
@@ -396,7 +445,61 @@ mod tests {
         session.stop();
         assert_eq!(received(&session.written(true)), None);
         assert_eq!(received(&session.written(false)), Some(Outputs::OFF));
-        assert!(session.written(false).broken);
+    }
+
+    #[test]
+    fn stop_gets_all_its_tries_and_is_the_last_thing_said_before_giving_up() {
+        let all_off = "91 50 40 80 70 20 61 B1";
+        let last_words = "30 A0 50 40 80 70 20";
+        let session = real();
+        session.set_output(Output::A, true);
+        assert_eq!(report(&session, 1, false).0, "91 50 40 80 70 61 B1 21");
+        report(&session, 8, false);
+        // Two rounds have failed, and Stop still gets three.
+        assert_eq!(session.stop().send.len(), 7);
+        assert_eq!(report(&session, 8 + 7, false).0, all_off);
+        assert_eq!(report(&session, 8, false).0, all_off);
+        let (last, update) = report(&session, 8, false);
+        assert_eq!((last.as_str(), update.broken), (last_words, true));
+
+        let session = real();
+        session.set_output(Output::A, true);
+        report(&session, 1, false);
+        report(&session, 8, false);
+        let (last, update) = report(&session, 8, false);
+        assert_eq!((last.as_str(), update.broken), (last_words, true));
+        assert!(!update.outputs.any_on());
+        // Whether that arrives or not, nothing goes on any more.
+        session.set_output(Output::A, true);
+        assert_eq!(report(&session, 7, true).0, all_off);
+    }
+
+    #[test]
+    fn stop_overtakes_what_has_not_left_yet() {
+        let session = real();
+        session.set_output(Output::D1, true);
+        session.set_level(Pair::D1D2, Level::Low);
+        // `31` has been answered and `51` hasn't left: the app drops it, stops, and reports it as failed.
+        assert_eq!(report(&session, 1, true).0, "");
+        assert_eq!(session.stop().send.len(), 7);
+        assert_eq!(report(&session, 1, false).0, "");
+        let (rest, update) = report(&session, 7, true);
+        assert_eq!(rest, "91 50 40 80 70 20 60 B1");
+        assert!(!update.outputs.any_on());
+    }
+
+    #[test]
+    fn nothing_goes_on_while_the_app_is_letting_go() {
+        let session = real();
+        assert_eq!(session.leave().send.len(), 7);
+        session.set_output(Output::D1, true);
+        let one = program(&[(0, on(Output::D1))]);
+        assert!(session.play(&one, 0, 0).is_err());
+        let (rest, update) = report(&session, 7, true);
+        assert_eq!((rest.as_str(), update.outputs.any_on()), ("", false));
+        session.disconnected();
+        session.connected();
+        assert!(session.set_output(Output::D1, true).outputs.d1);
     }
 
     #[test]
