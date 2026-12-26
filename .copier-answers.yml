@@ -1,0 +1,13 @@
+# Written by Copier; do not edit. `copier update` reads it.
+_commit: "v1.6.0"
+_src_path: "https://github.com/oldsj/template-app"
+account: "home"
+adopted: true
+description: "An iPhone and iPad app that switches and programs a toy's Bluetooth controller"
+iphone: true
+keeps: "ci npmrc license release"
+no_app_stores: true
+owner: "oldsj"
+project_name: "circuits"
+server: "none"
+visibility: "public"
