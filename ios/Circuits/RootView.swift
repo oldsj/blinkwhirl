@@ -150,7 +150,7 @@ struct ToyPanel: View {
                 if !isWide { Spacer(minLength: 0) }
                 HStack(spacing: isWide ? 10 : 5) {
                     ForEach(Output.all, id: \.self) { output in
-                        let lamps = controller.link.lamps
+                        let lamps = controller.lamps
                         VStack(spacing: 4) {
                             Lamp(
                                 color: output.color, on: lamps[output], level: lamps.level(of: output),
@@ -173,7 +173,7 @@ struct ToyPanel: View {
     }
 
     private var whatIsOn: String {
-        let on = Output.all.filter { controller.link.lamps[$0] }.map(\.name)
+        let on = Output.all.filter { controller.lamps[$0] }.map(\.name)
         return on.isEmpty ? "everything off" : "\(on.formatted()) on"
     }
 
