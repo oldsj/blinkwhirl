@@ -33,6 +33,33 @@ impl Protocol {
             Self::Pretend => vec![encode_pretend(outputs)],
         }
     }
+
+    /// Whether this command turns something off. Those can go in any order, and ahead of others. The pretend controller
+    /// hears everything in one command, so there the order doesn't matter.
+    pub(crate) fn turns_off(self, command: &[u8]) -> bool {
+        let levels = [Pin::LevelD1D2 as u8, Pin::LevelD3D4 as u8];
+        matches!(command.strip_prefix(ASK), Some(&[pin, b'0']) if !levels.contains(&pin))
+    }
+
+    /// Whether this is what the controller says once it has done the command: `OK+PIO5:1` to `AT+PIO51`. The pretend one
+    /// repeats the command.
+    pub(crate) fn is_answer(self, answer: &[u8], command: &[u8]) -> bool {
+        match self {
+            Self::ScController => matches!(
+                (answer.strip_prefix(ANSWER), command.strip_prefix(ASK)),
+                (Some(&[pin, b':', value]), Some(&[asked, wanted])) if pin == asked && value == wanted
+            ),
+            Self::Pretend => answer == command,
+        }
+    }
+
+    /// What the controller is doing after this answer, if it was doing `outputs` before.
+    pub(crate) fn outputs_after(self, outputs: Outputs, answer: &[u8]) -> Outputs {
+        match self {
+            Self::ScController => sc_outputs_after(outputs, answer),
+            Self::Pretend => decode_pretend(answer).unwrap_or(outputs),
+        }
+    }
 }
 
 /// The pins of the controller's Bluetooth module, by the letter that names them in a command.
@@ -107,26 +134,7 @@ fn encode_sc(told: Option<&Outputs>, outputs: &Outputs) -> Vec<Vec<u8>> {
     commands
 }
 
-/// Whether this command turns something off on the SC Controller. Those can go in any order, and ahead of others.
-#[uniffi::export]
-pub fn turns_off(command: &[u8]) -> bool {
-    command.strip_prefix(ASK).is_some_and(|rest| {
-        matches!(rest, &[pin, b'0'] if pin != Pin::LevelD1D2 as u8 && pin != Pin::LevelD3D4 as u8)
-    })
-}
-
-/// Whether this is what the SC Controller says once it has done the command: `OK+PIO5:1` to `AT+PIO51`.
-#[uniffi::export]
-pub fn is_answer(answer: &[u8], command: &[u8]) -> bool {
-    matches!(
-        (answer.strip_prefix(ANSWER), command.strip_prefix(ASK)),
-        (Some(&[pin, b':', value]), Some(&[asked, wanted])) if pin == asked && value == wanted
-    )
-}
-
-/// What the SC Controller is doing after this answer, if it was doing `outputs` before.
-#[uniffi::export]
-pub fn outputs_after(mut outputs: Outputs, answer: &[u8]) -> Outputs {
+fn sc_outputs_after(mut outputs: Outputs, answer: &[u8]) -> Outputs {
     if let Some(&[pin, b':', value]) = answer.strip_prefix(ANSWER) {
         let high = value == b'1';
         let level = if high { Level::High } else { Level::Low };
@@ -168,8 +176,7 @@ fn encode_pretend(o: &Outputs) -> Vec<u8> {
 }
 
 /// What the pretend controller does with a command. Nothing, if it doesn't know it.
-#[uniffi::export]
-pub fn decode_pretend(command: &[u8]) -> Option<Outputs> {
+pub(crate) fn decode_pretend(command: &[u8]) -> Option<Outputs> {
     let &[PRETEND, packed @ 0..=0x7f] = command else {
         return None;
     };
@@ -224,7 +231,9 @@ mod tests {
             ..off
         };
         assert_eq!(text(sc.encode(Some(&off), &low)), "60 B0");
-        assert!(!turns_off(b"AT+PIO60") && !turns_off(b"AT+PIO51") && turns_off(b"AT+PIO50"));
+        assert!(
+            !sc.turns_off(b"AT+PIO60") && !sc.turns_off(b"AT+PIO51") && sc.turns_off(b"AT+PIO50")
+        );
         assert_eq!(text(sc.encode(Some(&low), &off)), "61 B1");
         assert_eq!(text(sc.encode(Some(&off), &off)), "");
     }
@@ -251,23 +260,24 @@ mod tests {
                         panic!()
                     };
                     let answer = [ANSWER, &[pin, b':', value]].concat();
-                    assert!(is_answer(&answer, command));
-                    outputs_after(outputs, &answer)
+                    assert!(Protocol::ScController.is_answer(&answer, command));
+                    Protocol::ScController.outputs_after(outputs, &answer)
                 })
             };
             let sc = Protocol::ScController;
             assert_eq!(after(from, sc.encode(Some(&from), &to)), to);
             assert_eq!(after(from, sc.encode(None, &to)), to);
             assert!(!after(from, sc.encode_stop(&to)).any_on());
-            assert!(sc.encode_stop(&to).iter().all(|c| turns_off(c)));
+            assert!(sc.encode_stop(&to).iter().all(|c| sc.turns_off(c)));
         }
     }
 
     #[test]
     fn only_the_right_answer_and_the_right_gadget_count() {
-        assert!(!is_answer(b"OK+PIO5:0", b"AT+PIO51"));
-        assert!(!is_answer(b"OK+PIO4:1", b"AT+PIO51"));
-        assert!(!is_answer(b"", b"AT+PIO51"));
+        let sc = Protocol::ScController;
+        assert!(!sc.is_answer(b"OK+PIO5:0", b"AT+PIO51"));
+        assert!(!sc.is_answer(b"OK+PIO4:1", b"AT+PIO51"));
+        assert!(!sc.is_answer(b"", b"AT+PIO51"));
         assert!(is_sc_controller("SCCSCC", b"HM\x01\x02\x03\x04\x05\x06"));
         assert!(!is_sc_controller("HMSoft", b"HM\x01\x02\x03\x04\x05\x06"));
         assert!(!is_sc_controller("SCCSCC", b""));

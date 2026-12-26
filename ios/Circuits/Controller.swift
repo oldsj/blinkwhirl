@@ -13,6 +13,8 @@ final class Controller {
     private(set) var kind: Kind
     private(set) var status = Status.disconnected
     private(set) var outputs = Outputs.off
+    /// What the controller says it's doing, not what the app meant.
+    private(set) var lamps = Outputs.off
     /// The block being played, by id.
     private(set) var playing: UInt32?
     private(set) var isPlaying = false
@@ -85,10 +87,7 @@ final class Controller {
         hangUp()
     }
 
-    private func hangUp() {
-        stop(with: session.leave)
-        link.disconnect()
-    }
+    private func hangUp() { apply(session.leave(now: now)) }
 
     /// Nobody is watching the toy from here any more: turn it all off and let go of it.
     func leave() {
@@ -104,27 +103,20 @@ final class Controller {
     }
 
     func stop() {
-        stop(with: session.stop)
+        apply(session.stop(now: now))
         // It can only be turned off once it's found again.
         if isLost, kind == .real { connect() }
     }
 
-    /// Stop overtakes every command that hasn't left yet.
-    private func stop(with stop: () -> Update) {
-        let dropped = link.dropUnsent()
-        apply(stop())
-        for _ in 0..<dropped { apply(session.written(ok: false)) }
-    }
-
     /// Someone has turned the lost one off by hand.
     func isOff() {
-        let update = real.switchedOff()
+        let update = real.switchedOff(now: now)
         (isLost, mayBeOn) = (update.lost, update.mayBeOn)
         if kind == .real, status == .connecting { link.connect(again: false) }
     }
 
-    func set(_ output: Output, on: Bool) { apply(session.setOutput(output: output, on: on)) }
-    func set(_ pair: Pair, to level: Level) { apply(session.setLevel(pair: pair, level: level)) }
+    func set(_ output: Output, on: Bool) { apply(session.setOutput(output: output, on: on, now: now)) }
+    func set(_ pair: Pair, to level: Level) { apply(session.setLevel(pair: pair, level: level, now: now)) }
 
     func play(_ program: Program) {
         guard let update = try? session.play(program: program, now: now, seed: .random(in: 0 ... .max)) else { return }
@@ -135,22 +127,25 @@ final class Controller {
         switch event {
         case .connected:
             status = .connected
-            apply(session.connected())
+            apply(session.connected(now: now))
         case .disconnected:
             status = .disconnected
-            apply(session.disconnected())
+            apply(session.disconnected(now: now))
             if extraTime != .invalid { endExtraTime() }
             change()
-        case .written(let ok):
-            apply(session.written(ok: ok))
+        case .received(let answer):
+            apply(session.received(answer: answer, now: now))
+        case .hasRoom:
+            send()
         }
     }
 
     private func apply(_ update: Update) {
         outputs = update.outputs
+        lamps = update.lamps
         playing = update.playing
         if kind == .real { (isLost, mayBeOn) = (update.lost, update.mayBeOn) }
-        if isPlaying != (update.wakeAt != nil) {
+        if isPlaying != update.isPlaying {
             isPlaying.toggle()
             UIApplication.shared.isIdleTimerDisabled = isPlaying
         }
@@ -162,8 +157,12 @@ final class Controller {
                 self.apply(self.session.tick(now: self.now))
             }
         }
-        link.send(update.send)
-        if update.broken { link.disconnect() }
+        send()
+        if update.hangUp { link.disconnect() }
+    }
+
+    private func send() {
+        while link.hasRoom, let command = session.nextCommand() { link.write(command) }
     }
 
     private var now: UInt64 { UInt64((ContinuousClock.now - start) / .milliseconds(1)) }
