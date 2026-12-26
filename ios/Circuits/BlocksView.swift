@@ -5,6 +5,8 @@ import SwiftUI
 struct BlocksView: View {
     /// A block under a finger: a new one from the palette, or one that is already in the program.
     private struct Drag {
+        /// Tells one drag from the next, because an interrupted one doesn't say that it ended.
+        let start: CGPoint
         var moving: UInt32?
         var rows: [Row]
         var finger: CGPoint
@@ -17,6 +19,7 @@ struct BlocksView: View {
 
     @Environment(Controller.self) private var controller
     @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var phase
     @State private var drag: Drag?
     @State private var frames: [UInt32: CGRect] = [:]
     @State private var canvas = CGRect.zero
@@ -34,36 +37,42 @@ struct BlocksView: View {
 
     var body: some View {
         GeometryReader { space in
-            board(isWide: space.size.width >= 600, isBrief: space.size.width < 800 || space.size.height < 470)
+            board(
+                isWide: space.size.width >= 600, isBrief: space.size.width < 800 || space.size.height < 470,
+                isShort: space.size.height < 370)
         }
     }
 
-    /// Wide has the palette beside the program. Brief shows its blocks without their choices.
-    private func board(isWide: Bool, isBrief: Bool) -> some View {
+    /// Wide has the palette beside the program. Brief shows its blocks without their choices. Short, as on a phone
+    /// on its side, has them two by two, because six don't fit above each other.
+    private func board(isWide: Bool, isBrief: Bool, isShort: Bool) -> some View {
         let layout =
             isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 10))
         return layout {
-            if isWide { palette(isWide: isWide, isBrief: isBrief) }
+            if isWide { palette(isWide: isWide, isBrief: isBrief, isShort: isShort) }
             VStack(spacing: 0) {
                 ProgramBar()
                 program
             }
             .background(Color.plate.opacity(0.75), in: .rect(cornerRadius: 28))
-            if !isWide { palette(isWide: isWide, isBrief: isBrief) }
+            if !isWide { palette(isWide: isWide, isBrief: isBrief, isShort: isShort) }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .coordinateSpace(Self.space)
         .overlay(alignment: .topLeading) { floating }
+        .onChange(of: phase) { drag = nil }
+        .onChange(of: library.openID) { drag = nil }
         .environment(\.isTight, !isWide)
     }
 
     // MARK: The palette
 
-    private func palette(isWide: Bool, isBrief: Bool) -> some View {
+    private func palette(isWide: Bool, isBrief: Bool, isShort: Bool) -> some View {
         let layout =
-            isWide
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: isBrief ? 8 : 12)) : AnyLayout(FlowLayout(spacing: 8))
+            isWide && !isShort
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: isBrief ? 8 : 12))
+            : AnyLayout(FlowLayout(spacing: 8, perLine: isWide ? 2 : .max))
         return layout {
             ForEach(Self.palette, id: \.self) { block in
                 BlockView(block: block, isBrief: isBrief)
@@ -78,7 +87,7 @@ struct BlocksView: View {
             }
         }
         .padding(isBrief ? 10 : 14)
-        .frame(maxWidth: isWide ? nil : .infinity, maxHeight: isWide ? .infinity : nil, alignment: .top)
+        .frame(maxWidth: isWide ? nil : .infinity, maxHeight: isWide ? .infinity : nil, alignment: .topLeading)
         .background(Color.plate, in: .rect(cornerRadius: 28))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.space) } action: { paletteFrame = $0 }
         .overlay {
@@ -208,14 +217,16 @@ struct BlocksView: View {
     private func dragging(_ row: Row?, _ held: @autoclosure @escaping () -> [Row]) -> some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: Self.space)
             .onChanged { touch in
-                if drag == nil {
+                if drag?.start != touch.startLocation {
                     var grip = CGSize(width: 40, height: 30)
                     if let row, let frame = frames[row.step.id] {
                         let indent = CGFloat(row.within.count) * BlockRow.inset
                         grip.width = touch.startLocation.x - frame.minX - indent
                         grip.height = touch.startLocation.y - frame.minY
                     }
-                    drag = Drag(moving: row?.step.id, rows: held(), finger: touch.location, grip: grip)
+                    drag = Drag(
+                        start: touch.startLocation, moving: row?.step.id, rows: held(), finger: touch.location,
+                        grip: grip)
                 }
                 drag?.finger = touch.location
                 drag?.gap = gap(at: touch.location)
@@ -298,11 +309,13 @@ extension Block {
 /// Places views in lines, like words.
 struct FlowLayout: Layout {
     let spacing: CGFloat
+    var perLine = Int.max
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let places = place(subviews, in: proposal.width ?? .infinity)
-        let bottom = zip(places, subviews).map { $0.y + $1.sizeThatFits(.unspecified).height }.max() ?? 0
-        return CGSize(width: proposal.width ?? 0, height: bottom)
+        zip(place(subviews, in: proposal.width ?? .infinity), subviews).reduce(into: .zero) { size, item in
+            let (place, view) = (item.0, item.1.sizeThatFits(.unspecified))
+            size = CGSize(width: max(size.width, place.x + view.width), height: max(size.height, place.y + view.height))
+        }
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -314,12 +327,15 @@ struct FlowLayout: Layout {
     private func place(_ subviews: Subviews, in width: CGFloat) -> [CGPoint] {
         var next = CGPoint.zero
         var line: CGFloat = 0
+        var count = 0
         return subviews.map { view in
             let size = view.sizeThatFits(.unspecified)
-            if next.x > 0, next.x + size.width > width {
+            if next.x > 0, next.x + size.width > width || count == perLine {
                 next = CGPoint(x: 0, y: next.y + line + spacing)
                 line = 0
+                count = 0
             }
+            count += 1
             defer {
                 next.x += size.width + spacing
                 line = max(line, size.height)
