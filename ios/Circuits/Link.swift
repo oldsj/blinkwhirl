@@ -5,8 +5,10 @@ import Observation
 enum LinkEvent {
     case connected
     case disconnected
-    /// One command arrived, or failed to. There is one of these for every `send`, in order.
-    case written(Bool)
+    /// The controller said something.
+    case received(Data)
+    /// There was no room for another command, and now there is.
+    case hasRoom
 }
 
 /// Why a link can't even look for a controller. Only a person can change these.
@@ -14,61 +16,39 @@ enum LinkObstacle {
     case bluetoothOff, notAllowed, noBluetooth
 }
 
-/// The way to a controller. It carries commands and knows nothing about what they mean.
+/// The way to a controller. It carries commands and answers, and knows nothing about what they mean.
 @MainActor
 protocol Link: AnyObject {
-    /// What the controller says it's doing, not what the app meant.
-    var lamps: Outputs { get }
     var obstacle: LinkObstacle? { get }
     var onEvent: (LinkEvent) -> Void { get set }
     /// `again`: only to the one it was connected to last, if there was one.
     func connect(again: Bool)
-    /// Everything sent before this still goes out first, because the last command is the one that turns it all off.
+    /// Lets go at once, and `disconnected` follows. The session says when that's all right.
     func disconnect()
-    func send(_ commands: [Data])
-    /// Forgets the commands that haven't left yet, and says how many. There is no `written` for those.
-    func dropUnsent() -> Int
+    /// Whether a command can leave now.
+    var hasRoom: Bool { get }
+    func write(_ command: Data)
 }
 
-/// A controller that only exists on the screen.
+/// A controller that only exists on the screen. It repeats every command once it has done it.
 @MainActor
-@Observable
 final class PretendLink: Link {
-    private(set) var lamps = Outputs.off
     let obstacle: LinkObstacle? = nil
+    let hasRoom = true
 
-    @ObservationIgnored var onEvent: (LinkEvent) -> Void = { _ in }
-    @ObservationIgnored private var work: Task<Void, Never>?
-    @ObservationIgnored private var unsent: [Data] = []
+    var onEvent: (LinkEvent) -> Void = { _ in }
+    private var work: Task<Void, Never>?
 
     func connect(again: Bool) {
         then(after: .milliseconds(900)) { $0.onEvent(.connected) }
     }
 
     func disconnect() {
-        then(after: .zero) {
-            $0.lamps = .off
-            $0.onEvent(.disconnected)
-        }
+        then(after: .zero) { $0.onEvent(.disconnected) }
     }
 
-    func send(_ commands: [Data]) {
-        unsent += commands
-        for _ in commands {
-            then(after: .milliseconds(25)) {
-                guard !$0.unsent.isEmpty else { return }
-                guard let outputs = decodePretend(command: $0.unsent.removeFirst()) else {
-                    return $0.onEvent(.written(false))
-                }
-                $0.lamps = outputs
-                $0.onEvent(.written(true))
-            }
-        }
-    }
-
-    func dropUnsent() -> Int {
-        defer { unsent = [] }
-        return unsent.count
+    func write(_ command: Data) {
+        then(after: .milliseconds(25)) { $0.onEvent(.received(command)) }
     }
 
     /// One thing after the other, as over the air.

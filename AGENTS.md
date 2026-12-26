@@ -10,7 +10,7 @@ more.
 
 | | |
 |---|---|
-| `core/` | Rust: the program (`program.rs`), playing it (`runner.rs`), the connection and Stop (`session.rs`), commands (`protocol.rs`). No clock, threads or Bluetooth |
+| `core/` | Rust: the program (`program.rs`), playing it (`runner.rs`), the connection and Stop (`session.rs`), what is on its way (`queue.rs`), commands (`protocol.rs`). `promises.rs` checks what the app promises against a made-up toy. No clock, threads or Bluetooth |
 | `ios/Circuits/` | SwiftUI screens, the clock and the link to the controller. It decides nothing the core could decide |
 | `ios/CircuitsCore/` | The Swift side of the core, written by `scripts/build-core.sh`. Never edit it |
 | `bindgen/` | The tool that writes it |
