@@ -46,5 +46,4 @@ jobs:
             target
           key: app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: brew install --quiet xcodegen
-      - run: make app
-      - run: scripts/check-start.sh
+      - run: .template/ios/check-start.sh
