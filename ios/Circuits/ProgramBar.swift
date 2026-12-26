@@ -27,11 +27,16 @@ struct ProgramBar: View {
                 }
                 Section {
                     Button("New program", systemImage: "plus") { leave { library.new() } }
+                    // These two questions cover the Stop button.
                     Button("Change the name", systemImage: "pencil") {
+                        controller.stop()
                         name = library.program.name
                         isRenaming = true
                     }
-                    Button("Delete this program", systemImage: "trash", role: .destructive) { isDeleting = true }
+                    Button("Delete this program", systemImage: "trash", role: .destructive) {
+                        controller.stop()
+                        isDeleting = true
+                    }
                 }
             } label: {
                 HStack(spacing: 6) {
