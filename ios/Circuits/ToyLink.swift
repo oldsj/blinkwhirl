@@ -73,9 +73,14 @@ final class ToyLink: NSObject, Link {
 
     /// The connection is gone, or never came about.
     private func gone() {
-        guard toy != nil else { return }
+        guard let toy else { return }
+        // Late word about an earlier attempt can end up here while a newer one is on its way. It mustn't connect any more:
+        // nobody would use it, and a connected toy can't be found.
+        if !hangingUp, toy.state != .disconnected, central?.state == .poweredOn {
+            central?.cancelPeripheralConnection(toy)
+        }
         patience?.cancel()
-        toy = nil
+        self.toy = nil
         channel = nil
         hangingUp = false
         onEvent(.disconnected)

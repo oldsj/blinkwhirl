@@ -47,6 +47,8 @@ struct World {
     /// What someone asked to be on since the last Stop. Only Stop overtakes what is waiting to leave: an ordinary Off
     /// comes after the On before it.
     asked: BTreeSet<char>,
+    /// What may be on when no program plays.
+    wanted: BTreeSet<char>,
     hung_up_at: Option<u64>,
 }
 
@@ -72,6 +74,7 @@ impl World {
             stuck_until: 0,
             mute_until: 0,
             asked: BTreeSet::new(),
+            wanted: BTreeSet::new(),
             hung_up_at: None,
         }
     }
@@ -106,16 +109,35 @@ impl World {
         self.update = act(&self.session, self.now);
         self.fill_radio();
         if self.update.hang_up {
-            assert!(self.hung_up_at.is_none(), "said twice");
             self.hung_up_at = Some(self.now);
             // Stop is the last thing it says, unless the radio is stuck and takes nothing more.
             let last = self.left.iter().rev().take(7).map(String::as_str);
             let last: BTreeSet<&str> = last.collect();
             let is_stuck = !self.radio.is_empty();
             assert!(is_stuck || last == BTreeSet::from(STOP), "{last:?}");
+            // It takes the phone a moment, and nothing may come of what happens until then.
+            for act in [Session::tick, Session::stop, Session::leave] {
+                let update = act(&self.session, self.now);
+                assert!(!update.hang_up && update.wake_at.is_none());
+                assert_eq!(self.session.next_command(), None);
+            }
             self.end();
+        } else if !self.update.is_playing {
+            let on = OUTPUTS.iter().filter(|(o, _)| self.update.outputs.get(*o));
+            let on: BTreeSet<char> = on.map(|(_, pin)| *pin).collect();
+            // It can be less, because switches do nothing while the app lets go.
+            assert!(
+                on.is_subset(&self.wanted),
+                "{on:?} on, {:?} wanted",
+                self.wanted
+            );
         }
-        assert!(self.update.wake_at.is_none_or(|at| at > self.now) || self.connected);
+    }
+
+    /// Someone closes the app without a word, and opens it again.
+    fn restart(&mut self) {
+        self.session = Session::new(Protocol::ScController, self.update.may_be_on);
+        self.end();
     }
 
     fn fill_radio(&mut self) {
@@ -149,6 +171,7 @@ impl World {
         self.radio.clear();
         self.answers.clear();
         self.asked.clear();
+        self.wanted.clear();
         self.update = self.session.disconnected(self.now);
         assert!(
             !self.is_on() || self.update.lost,
@@ -166,6 +189,10 @@ impl World {
             }
             if self.update.wake_at.is_some_and(|at| at <= self.now) {
                 self.tell(Session::tick);
+                assert!(
+                    self.update.wake_at.is_none_or(|at| at > self.now),
+                    "no rest"
+                );
             }
         }
     }
@@ -202,20 +229,35 @@ impl World {
 
     fn set(&mut self, output: Output, on: bool) {
         let pin = OUTPUTS.iter().find(|(o, _)| *o == output).unwrap().1;
+        if self.update.is_playing {
+            self.wanted.clear();
+        }
         if on && self.connected {
             self.asked.insert(pin);
+            self.wanted.insert(pin);
+        } else {
+            self.wanted.remove(&pin);
         }
         self.tell(|s, now| s.set_output(output, on, now));
     }
 
+    fn set_level(&mut self, pair: Pair, level: Level) {
+        if self.update.is_playing {
+            self.wanted.clear();
+        }
+        self.tell(|s, now| s.set_level(pair, level, now));
+    }
+
     fn stop(&mut self) {
         self.asked.clear();
+        self.wanted.clear();
         self.tell(Session::stop);
     }
 
     /// The phone is locked, or the app goes to the background.
     fn lock(&mut self) {
         self.asked.clear();
+        self.wanted.clear();
         self.tell(Session::leave);
     }
 
@@ -223,7 +265,9 @@ impl World {
         if !self.connected {
             return;
         }
-        self.asked = OUTPUTS.iter().map(|(_, pin)| *pin).collect();
+        // An On from before can still be waiting to leave.
+        self.asked.extend(['4', '2']);
+        self.wanted.clear();
         let blocks = [
             Block::Repeat { times: None },
             Block::On { output: Output::D2 },
@@ -269,6 +313,42 @@ fn stop_again_and_again_gets_further_each_time() {
         world.wait(100);
     }
     assert!(!world.is_on());
+}
+
+#[test]
+fn every_off_gets_its_turn_with_a_radio_that_hardly_moves() {
+    for (output, _) in OUTPUTS {
+        for every in [500, 1_000] {
+            let mut world = World::ready(0);
+            world.set(output, true);
+            world.wait(200);
+            // One command at a time, and no answers.
+            (world.room, world.at_once, world.every) = (1, 1, every);
+            world.mute_until = u64::MAX;
+            world.stop();
+            world.wait(10_000);
+            assert!(world.hung_up_at.is_some() && !world.is_on());
+        }
+    }
+}
+
+#[test]
+fn stop_in_a_hurry_does_not_end_a_healthy_connection() {
+    for seed in 0..200 {
+        let mut world = World::ready(seed);
+        (world.room, world.at_once, world.every) = (world.one_of(&[1, 2, 4, 8]), 1, 30);
+        world.set(Output::A, true);
+        world.wait(200);
+        for _ in 0..20 {
+            world.stop();
+            let pause = 60 + world.below(350);
+            world.wait(pause);
+        }
+        assert!(world.hung_up_at.is_none() && !world.is_on());
+        world.lock();
+        world.wait(2_500);
+        assert!(world.hung_up_at.is_some() && !world.update.lost);
+    }
 }
 
 #[test]
@@ -341,7 +421,7 @@ fn play_around(seed: u64) {
                 let (pair, at) = world.one_of(&[(Pair::D1D2, 0), (Pair::D3D4, 1)]);
                 let to_low = world.below(2) == 0;
                 let level = if to_low { Level::Low } else { Level::High };
-                world.tell(|s, now| s.set_level(pair, level, now));
+                world.set_level(pair, level);
                 // It says no while it lets go of the toy.
                 let outputs = world.update.outputs;
                 let levels = [outputs.level_d1d2, outputs.level_d3d4];
@@ -363,7 +443,11 @@ fn play_around(seed: u64) {
                 world.wait(away);
             }
             15 if !is_healthy => {
-                if world.connected {
+                if world.below(2) == 0 {
+                    // The levels aren't remembered then.
+                    world.restart();
+                    low = [false; 2];
+                } else {
                     world.end();
                 }
                 world.wait(500);

@@ -13,12 +13,18 @@ pub(crate) struct Queue {
     protocol: Protocol,
     /// Waiting for room in the radio.
     unsent: VecDeque<Vec<u8>>,
-    unanswered: Vec<Vec<u8>>,
-    /// Weren't answered in time. Their answers may still come.
-    late: Vec<Vec<u8>>,
+    /// Have left, in that order, which is also the order of their answers.
+    sent: Vec<Sent>,
     /// Turn something off, and were dropped before they left. If they are sent again, they go first.
     overdue: Vec<Vec<u8>>,
     give_up_at: Option<u64>,
+}
+
+struct Sent {
+    command: Vec<u8>,
+    /// False if that doesn't matter any more: it wasn't answered in time, or an older answer counted for it as well. The
+    /// answer may still come.
+    is_awaited: bool,
 }
 
 impl Queue {
@@ -26,8 +32,7 @@ impl Queue {
         Self {
             protocol,
             unsent: VecDeque::new(),
-            unanswered: Vec::new(),
-            late: Vec::new(),
+            sent: Vec::new(),
             overdue: Vec::new(),
             give_up_at: None,
         }
@@ -35,7 +40,7 @@ impl Queue {
 
     /// Everything has been answered or given up.
     pub fn is_empty(&self) -> bool {
-        self.unsent.is_empty() && self.unanswered.is_empty()
+        self.unsent.is_empty() && !self.sent.iter().any(|sent| sent.is_awaited)
     }
 
     /// When to call `give_up`, if nothing is answered before.
@@ -51,63 +56,64 @@ impl Queue {
         self.give_up_at.get_or_insert(now + PATIENCE);
         // With little room, every Stop gets further than the one before it instead of starting over. That takes the order
         // in which they were waiting.
-        let mut all = self.overdue.clone();
-        all.retain(|command| commands.contains(command));
-        for command in commands {
-            if !all.contains(&command) {
-                all.push(command);
-            }
-        }
+        let mut first = self.overdue.clone();
+        first.retain(|command| commands.contains(command));
+        let rest = commands
+            .into_iter()
+            .filter(|command| !first.contains(command));
+        let all: Vec<_> = first.iter().cloned().chain(rest).collect();
         self.unsent.extend(all);
     }
 
     /// The next command, for a radio that has room for it now.
     pub fn next(&mut self) -> Option<Vec<u8>> {
         let command = self.unsent.pop_front()?;
-        self.unanswered.push(command.clone());
+        self.sent.push(Sent {
+            command: command.clone(),
+            is_awaited: true,
+        });
         Some(command)
     }
 
     /// Forgets the commands that haven't left yet. True if there were any.
     pub fn drop_unsent(&mut self) -> bool {
-        let dropped = !self.unsent.is_empty();
+        if self.unsent.is_empty() {
+            // Those that were dropped before are still overdue.
+            return false;
+        }
         let protocol = self.protocol;
         self.overdue = self.unsent.drain(..).collect();
         self.overdue.retain(|command| protocol.turns_off(command));
-        dropped
+        true
     }
 
     /// True if this answers a command that was still waiting.
     pub fn answered(&mut self, answer: &[u8], now: u64) -> bool {
-        // Answers come in the order of the commands, so this is for the oldest one that it fits.
-        let sent = [self.late.as_slice(), self.unanswered.as_slice()].concat();
-        let fits = |command: &Vec<u8>| self.protocol.is_answer(answer, command);
-        let Some(oldest) = sent.iter().position(fits) else {
+        // This is for the oldest command that it fits, and no older one will be answered any more.
+        let fits = |sent: &Sent| self.protocol.is_answer(answer, &sent.command);
+        let Some(oldest) = self.sent.iter().position(fits) else {
             return false;
         };
-        let (before, rest) = sent.split_at(oldest);
-        let Some((command, newer)) = rest.split_first() else {
+        let newer = self.sent.split_off(oldest + 1);
+        let Some(answered) = self.sent.pop() else {
             return false;
         };
-        let is_late = before.len() < self.late.len();
-        // Anything older for the same output won't be answered any more.
-        let late = std::mem::take(&mut self.late).into_iter().enumerate();
-        self.late = late
-            .filter(|(at, other)| *at > oldest || !same_output(other, command))
-            .map(|(_, other)| other)
-            .collect();
-        // It was switched the other way since, so this says nothing about a newer command that happens to be the same.
-        let turned = |other: &Vec<u8>| same_output(other, command) && other != command;
-        if is_late && newer.iter().any(turned) {
-            return false;
-        }
-        let Some(at) = self.unanswered.iter().position(|other| other == command) else {
-            return false;
-        };
-        self.unanswered.remove(at);
-        // The newer one is done as well then, but its own answer is still to come.
-        if is_late {
-            self.late.push(command.clone());
+        self.sent.retain(|sent| sent.is_awaited);
+        self.sent.extend(newer);
+        if !answered.is_awaited {
+            let command = &answered.command;
+            // If it was switched the other way since, this says nothing about a newer command that happens to be the same.
+            // Otherwise that one is done as well, and its own answer is still to come.
+            let turned =
+                |sent: &Sent| same_output(&sent.command, command) && sent.command != *command;
+            if self.sent.iter().any(turned) {
+                return false;
+            }
+            let mut awaited = self.sent.iter_mut().filter(|sent| sent.is_awaited);
+            let Some(same) = awaited.find(|sent| sent.command == *command) else {
+                return false;
+            };
+            same.is_awaited = false;
         }
         self.give_up_at = (!self.is_empty()).then_some(now + PATIENCE);
         true
@@ -120,7 +126,9 @@ impl Queue {
         }
         self.give_up_at = None;
         self.drop_unsent();
-        self.late.append(&mut self.unanswered);
+        for sent in &mut self.sent {
+            sent.is_awaited = false;
+        }
         true
     }
 }
@@ -212,6 +220,19 @@ mod tests {
         leave(&mut queue, 2);
         assert!(!answered(&mut queue, "20"));
         assert!(answered(&mut queue, "21") && !queue.is_empty());
+        assert!(answered(&mut queue, "20") && queue.is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_never_came_is_not_expected_for_ever() {
+        let mut queue = Queue::new(Protocol::ScController);
+        push(&mut queue, "20 21", 0);
+        leave(&mut queue, 2);
+        queue.give_up(1_000);
+        push(&mut queue, "30 20", 1_000);
+        leave(&mut queue, 2);
+        // This one was sent after both, so what follows isn't for them.
+        assert!(answered(&mut queue, "30"));
         assert!(answered(&mut queue, "20") && queue.is_empty());
     }
 }

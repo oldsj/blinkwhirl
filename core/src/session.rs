@@ -8,7 +8,7 @@ use crate::protocol::Protocol;
 use crate::queue::Queue;
 use crate::runner::Runner;
 
-/// Rounds of commands that may fail in a row before the connection counts as broken.
+/// Rounds of commands without an answer, in a row, before the connection counts as broken.
 const MAX_FAILURES: u32 = 3;
 /// How often Stop is sent before the app lets go of a controller that doesn't answer it.
 const LAST_STOPS: u32 = 4;
@@ -62,8 +62,8 @@ struct State {
     /// What the controller was last told. None if that isn't known.
     told: Option<Outputs>,
     queue: Queue,
-    /// Something in this round of commands was dropped or not answered.
-    failed: bool,
+    /// Stop dropped something in this round of commands.
+    dropped: bool,
     failures: u32,
     /// The app is letting go of the controller. Only Stop is sent now, and nothing may be turned on.
     leaving: bool,
@@ -87,7 +87,7 @@ impl Session {
             lamps: Outputs::OFF,
             told: None,
             queue: Queue::new(protocol),
-            failed: false,
+            dropped: false,
             failures: 0,
             leaving: false,
             hung_up: false,
@@ -125,7 +125,7 @@ impl Session {
         if state.connected {
             state.lamps = state.protocol.outputs_after(state.lamps, answer);
             if state.queue.answered(answer, now) {
-                state.settle(now);
+                state.settle(false, now);
             }
         }
         state.update(now)
@@ -198,8 +198,7 @@ impl Session {
     pub fn tick(&self, now: u64) -> Update {
         let mut state = self.lock();
         if state.queue.give_up(now) {
-            state.failed = true;
-            state.settle(now);
+            state.settle(true, now);
         }
         state.play_on(now);
         state.update(now)
@@ -228,7 +227,7 @@ impl State {
             lamps: Outputs::OFF,
             told: None,
             queue: Queue::new(self.protocol),
-            failed: false,
+            dropped: false,
             failures: 0,
             leaving: false,
             hung_up: false,
@@ -250,17 +249,24 @@ impl State {
         if let Some(told) = &mut self.told {
             told.all_off();
         }
-        self.failed |= self.queue.drop_unsent();
+        self.dropped |= self.queue.drop_unsent();
         self.send(self.protocol.encode_stop(&self.outputs), now);
     }
 
-    /// Once everything sent has been answered or given up: what is known now, and whether to try again.
-    fn settle(&mut self, now: u64) {
+    /// Once everything sent has been answered, or given up because of the silence: what is known now, and whether to try
+    /// again.
+    fn settle(&mut self, silent: bool, now: u64) {
         if !self.queue.is_empty() {
             return;
         }
-        if !self.failed {
+        let dropped = std::mem::take(&mut self.dropped);
+        if !silent {
             self.failures = 0;
+            // What Stop dropped is sent again. When letting go, nothing but Stop matters, and all of that was answered.
+            if dropped && !self.leaving {
+                self.told = None;
+                return;
+            }
             if self.leaving || self.told.is_some_and(|told| !told.any_on()) {
                 self.may_be_on = false;
             }
@@ -268,7 +274,6 @@ impl State {
             self.lost &= self.may_be_on && self.told.is_none();
             return;
         }
-        self.failed = false;
         self.told = None;
         self.failures += 1;
         if self.leaving {
@@ -728,6 +733,22 @@ mod tests {
         // With nobody there, there is nothing to wait for.
         phone.tell(Session::disconnected);
         assert_eq!(phone.says(Session::leave), "");
+        assert!(phone.update.hang_up);
+    }
+
+    #[test]
+    fn letting_go_gets_all_its_tries_whatever_failed_before() {
+        let mut phone = real();
+        phone.tell(|s, now| s.set_output(Output::A, true, now));
+        phone.answers();
+        phone.tell(|s, now| s.set_output(Output::A, false, now));
+        phone.silence();
+        phone.silence();
+        assert_eq!(phone.says(Session::leave), STOP);
+        for _ in 1..LAST_STOPS {
+            assert_eq!(phone.silence(), STOP);
+        }
+        assert_eq!(phone.silence(), "");
         assert!(phone.update.hang_up);
     }
 
