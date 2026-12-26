@@ -14,8 +14,12 @@ struct CircuitsApp: App {
         }
         .onChange(of: phase, initial: true) { _, phase in
             switch phase {
-            case .active: controller.connect()
-            case .background: controller.leave()
+            case .active:
+                controller.connect()
+                library.saveUnsaved()
+            case .background:
+                controller.leave()
+                library.saveUnsaved()
             default: break
             }
         }

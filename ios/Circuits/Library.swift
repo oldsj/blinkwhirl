@@ -13,7 +13,11 @@ final class Library {
 
     private(set) var entries: [Entry]
     private(set) var openID: UUID
-    private(set) var couldNotSave = false
+    /// Programs with changes that aren't on the disk yet.
+    private var unsaved: Set<UUID> = []
+    var couldNotSave: Bool { !unsaved.isEmpty }
+    /// How many files are programs that this version can't read.
+    let unreadable: Int
     private var past: [Program] = []
 
     @ObservationIgnored private let folder: URL
@@ -22,14 +26,18 @@ final class Library {
     init(folder: URL = .applicationSupportDirectory.appending(path: "Programs")) {
         self.folder = folder
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        // A file this version can't read stays where it is, for a version that can.
-        var found = files.compactMap { file -> Entry? in
-            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
-                let json = try? String(contentsOf: file, encoding: .utf8),
-                let program = try? programFromJson(json: json)
-            else { return nil }
-            return Entry(id: id, program: program)
+        var found: [Entry] = []
+        var unreadable = 0
+        for file in files where file.pathExtension == "json" {
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { continue }
+            if let json = try? String(contentsOf: file, encoding: .utf8), let program = try? programFromJson(json: json) {
+                found.append(Entry(id: id, program: program))
+            } else {
+                // It stays where it is, for a version that can read it.
+                unreadable += 1
+            }
         }
+        self.unreadable = unreadable
         if found.isEmpty { found = [Entry(id: UUID(), program: .example)] }
         let last = UserDefaults.standard.string(forKey: Self.openKey).flatMap(UUID.init)
         openID = found.first { $0.id == last }?.id ?? found[0].id
@@ -85,6 +93,7 @@ final class Library {
 
     func deleteOpen() {
         try? FileManager.default.removeItem(at: file(openID))
+        unsaved.remove(openID)
         entries.removeAll { $0.id == openID }
         if let next = entries.first { open(next.id) } else { new() }
     }
@@ -96,12 +105,20 @@ final class Library {
     }
 
     private func save(_ entry: Entry) {
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(programToJson(program: entry.program).utf8).write(to: file(entry.id), options: .atomic)
-            couldNotSave = false
-        } catch {
-            couldNotSave = true
+        unsaved.insert(entry.id)
+        saveUnsaved()
+    }
+
+    /// Also tries again what couldn't be saved before.
+    func saveUnsaved() {
+        for entry in entries where unsaved.contains(entry.id) {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data(programToJson(program: entry.program).utf8).write(to: file(entry.id), options: .atomic)
+                unsaved.remove(entry.id)
+            } catch {
+                continue
+            }
         }
     }
 

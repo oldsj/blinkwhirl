@@ -24,6 +24,9 @@ struct ProgramBar: View {
                             }
                         }
                     }
+                    if library.unreadable > 0 {
+                        Text("\(library.unreadable) \(library.unreadable == 1 ? "program" : "programs") this app can't read")
+                    }
                 }
                 Section {
                     Button("New program", systemImage: "plus") { leave { library.new() } }

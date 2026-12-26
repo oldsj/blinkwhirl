@@ -20,6 +20,7 @@ pub enum Block {
     },
     /// One output, or all of them.
     Off {
+        #[serde(deserialize_with = "Option::deserialize")]
         output: Option<Output>,
     },
     Level {
@@ -32,6 +33,7 @@ pub enum Block {
     },
     /// Plays what it holds this many times, or forever.
     Repeat {
+        #[serde(deserialize_with = "Option::deserialize")]
         times: Option<u16>,
     },
     /// Plays one of the blocks it holds.
@@ -332,6 +334,9 @@ mod tests {
             (1, r#"{"id":1,"do":"random"}"#),
             (1, r#"{"id":1,"do":"wait","tenths":0}"#),
             (1, r#"{"id":1,"do":"repeat","times":0},{"id":2,"do":"end"}"#),
+            // Without a number it isn't the same as forever, and an Off without an output isn't Off All.
+            (1, r#"{"id":1,"do":"repeat"},{"id":2,"do":"end"}"#),
+            (1, r#"{"id":1,"do":"off"}"#),
             (
                 1,
                 r#"{"id":1,"do":"wait","tenths":1},{"id":1,"do":"wait","tenths":1}"#,
