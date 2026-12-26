@@ -107,6 +107,14 @@ fn encode_sc(told: Option<&Outputs>, outputs: &Outputs) -> Vec<Vec<u8>> {
     commands
 }
 
+/// Whether this command turns something off on the SC Controller. Those can go in any order, and ahead of others.
+#[uniffi::export]
+pub fn turns_off(command: &[u8]) -> bool {
+    command.strip_prefix(ASK).is_some_and(|rest| {
+        matches!(rest, &[pin, b'0'] if pin != Pin::LevelD1D2 as u8 && pin != Pin::LevelD3D4 as u8)
+    })
+}
+
 /// Whether this is what the SC Controller says once it has done the command: `OK+PIO5:1` to `AT+PIO51`.
 #[uniffi::export]
 pub fn is_answer(answer: &[u8], command: &[u8]) -> bool {
@@ -216,6 +224,7 @@ mod tests {
             ..off
         };
         assert_eq!(text(sc.encode(Some(&off), &low)), "60 B0");
+        assert!(!turns_off(b"AT+PIO60") && !turns_off(b"AT+PIO51") && turns_off(b"AT+PIO50"));
         assert_eq!(text(sc.encode(Some(&low), &off)), "61 B1");
         assert_eq!(text(sc.encode(Some(&off), &off)), "");
     }
@@ -250,6 +259,7 @@ mod tests {
             assert_eq!(after(from, sc.encode(Some(&from), &to)), to);
             assert_eq!(after(from, sc.encode(None, &to)), to);
             assert!(!after(from, sc.encode_stop(&to)).any_on());
+            assert!(sc.encode_stop(&to).iter().all(|c| turns_off(c)));
         }
     }
 
