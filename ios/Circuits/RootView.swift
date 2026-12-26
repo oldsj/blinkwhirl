@@ -168,8 +168,13 @@ struct ToyPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name)
-        .accessibilityValue(status)
+        .accessibilityValue(controller.status == .connected ? "\(status), \(whatIsOn)" : status)
         .accessibilityHint(controller.status == .disconnected ? "Connects" : "Disconnects")
+    }
+
+    private var whatIsOn: String {
+        let on = Output.all.filter { controller.link.lamps[$0] }.map(\.name)
+        return on.isEmpty ? "everything off" : "\(on.formatted()) on"
     }
 
     private var name: String { controller.kind == .real ? "My controller" : "Pretend controller" }

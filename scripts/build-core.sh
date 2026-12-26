@@ -19,11 +19,11 @@ set -- "${1:-all}"
 targets="--target $sim"
 [ "$1" = sim ] || targets="$targets --target $device"
 # shellcheck disable=SC2086
-cargo build --release --package circuits-core $targets
+cargo build --release --locked --package circuits-core $targets
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-bindgen() { cargo run --quiet --package bindgen -- "$@" "target/$sim/release/$lib" "$out/$dir"; }
+bindgen() { cargo run --quiet --locked --package bindgen -- "$@" "target/$sim/release/$lib" "$out/$dir"; }
 dir=swift; bindgen --swift-sources
 dir=headers; bindgen --headers
 dir=headers; bindgen --modulemap --module-name circuits_coreFFI --modulemap-filename module.modulemap

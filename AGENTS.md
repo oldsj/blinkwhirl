@@ -1,6 +1,6 @@
 # AGENTS.md
 
-An iPhone and iPad app for children of about 8 to switch and program the outputs of a toy's Bluetooth controller. This
+An iPhone and iPad app for children to switch and program the outputs of a toy's Bluetooth controller. This
 repository is public. [docs/protocol.md](docs/protocol.md) says what is known about the controller and how to find out
 more.
 
