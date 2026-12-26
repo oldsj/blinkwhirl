@@ -9,6 +9,8 @@ use crate::runner::Runner;
 
 /// Writes that may fail in a row before the connection counts as broken.
 const MAX_FAILURES: u32 = 3;
+/// How often Stop is sent before the app lets go of a controller that doesn't answer it.
+const LAST_STOPS: u32 = 4;
 
 /// What the app should do now. Every call on a session returns one.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -20,10 +22,13 @@ pub struct Update {
     pub playing: Option<u32>,
     /// When to call `tick`, on the clock the app passes in. None when no program is playing.
     pub wake_at: Option<u64>,
-    /// Writes keep failing: drop the connection, after what is in `send`. That is Stop, one last time.
+    /// Writes keep failing: let go of the controller, once `send` and what follows it has been answered or has
+    /// failed. That is Stop, a few more times. This is said once.
     pub broken: bool,
-    /// Something was turned on, and the controller hasn't said yet that everything is off again. Losing the
-    /// connection doesn't change that.
+    /// The connection ended before the controller had said that everything was off, and it still hasn't.
+    pub lost: bool,
+    /// Something was turned on, and the controller hasn't said yet that everything is off again. The app saves this for
+    /// the next `Session`.
     pub may_be_on: bool,
 }
 
@@ -56,16 +61,19 @@ struct State {
     /// One of those has failed.
     failed: bool,
     failures: u32,
-    /// The app is letting go of the controller, so nothing may be turned on.
+    /// The app is letting go of the controller. Only Stop is sent now, and nothing may be turned on.
     leaving: bool,
+    /// Something was turned on, and the controller hasn't said yet that everything is off again.
     may_be_on: bool,
+    lost: bool,
     runner: Option<Runner>,
 }
 
 #[uniffi::export]
 impl Session {
+    /// `may_be_on`: what the last `Update` said before the app was closed.
     #[uniffi::constructor]
-    pub fn new(protocol: Protocol) -> Self {
+    pub fn new(protocol: Protocol, may_be_on: bool) -> Self {
         Self(Mutex::new(State {
             protocol,
             connected: false,
@@ -75,7 +83,8 @@ impl Session {
             failed: false,
             failures: 0,
             leaving: false,
-            may_be_on: false,
+            may_be_on,
+            lost: may_be_on,
             runner: None,
         }))
     }
@@ -91,6 +100,7 @@ impl Session {
     /// The connection is gone, whoever ended it.
     pub fn disconnected(&self) -> Update {
         let mut state = self.lock();
+        state.lost |= state.may_be_on;
         state.reset();
         state.update()
     }
@@ -108,14 +118,21 @@ impl Session {
 
     /// Stop, before the app lets go of the controller. After this, nothing goes on until it's connected again.
     pub fn leave(&self) -> Update {
-        self.lock().leaving = true;
+        let mut state = self.lock();
+        if !state.leaving {
+            state.leaving = true;
+            state.failures = 0;
+        }
+        drop(state);
         self.stop()
     }
 
     /// Someone turned the controller itself off, and says so.
     pub fn switched_off(&self) -> Update {
         let mut state = self.lock();
-        state.may_be_on = false;
+        state.lost = false;
+        // What has been turned on since it was found again still counts.
+        state.may_be_on &= state.connected;
         state.update()
     }
 
@@ -138,7 +155,8 @@ impl Session {
         state.update()
     }
 
-    /// Plays a program from the start, with everything off and the levels as they are. What it leaves on at its end stays on until Stop.
+    /// Plays a program from the start, with everything off and the levels as they are. What it leaves on at its end
+    /// stays on until Stop.
     pub fn play(&self, program: &Program, now: u64, seed: u64) -> Result<Update, SessionError> {
         let mut state = self.lock();
         if !state.is_ready() {
@@ -166,22 +184,31 @@ impl Session {
         }
         if !state.failed {
             state.failures = 0;
-            if state.told.is_some_and(|told| !told.any_on()) {
+            if state.leaving || state.told.is_some_and(|told| !told.any_on()) {
                 state.may_be_on = false;
             }
+            // It has said what it's doing now, so what it did before doesn't matter any more.
+            state.lost &= state.may_be_on && state.told.is_none();
             return state.update();
         }
         state.failed = false;
         state.told = None;
         state.failures += 1;
-        if state.failures != MAX_FAILURES {
+        if state.leaving && state.failures < LAST_STOPS {
+            let commands = state.protocol.encode_stop(&state.outputs);
+            return Update {
+                send: state.sent(commands),
+                ..state.update()
+            };
+        }
+        if state.leaving || state.failures < MAX_FAILURES {
             return state.update();
         }
         state.leaving = true;
-        let send = state.stop();
-        state.failures = MAX_FAILURES;
+        state.failures = 0;
         Update {
-            send,
+            send: state.stop(),
+            broken: true,
             ..state.update()
         }
     }
@@ -212,15 +239,19 @@ impl State {
             failures: 0,
             leaving: false,
             may_be_on: self.may_be_on,
+            lost: self.lost,
             runner: None,
         };
     }
 
     fn stop(&mut self) -> Vec<Vec<u8>> {
+        // What failed before must not use up the tries that this gets. Pressing it again and again doesn't add any, or
+        // the app would never give up on a controller that doesn't answer.
+        if self.runner.is_some() || self.outputs.any_on() {
+            self.failures = 0;
+        }
         self.runner = None;
         self.outputs.all_off();
-        // What failed before must not use up the tries that this gets.
-        self.failures = 0;
         // Stopping says nothing about the levels, so one that was still waiting to be sent still is.
         if let Some(told) = &mut self.told {
             told.all_off();
@@ -247,10 +278,9 @@ impl State {
     }
 
     fn update(&mut self) -> Update {
-        let broken = self.failures >= MAX_FAILURES;
         // One thing at a time: while a command is on its way, changes pile up here and only the latest is
         // sent, so the controller never works through a queue of old ones.
-        let send = if broken || self.unwritten > 0 || self.told == Some(self.outputs) {
+        let send = if self.leaving || self.unwritten > 0 || self.told == Some(self.outputs) {
             Vec::new()
         } else {
             let commands = self.protocol.encode(self.told.as_ref(), &self.outputs);
@@ -263,7 +293,8 @@ impl State {
             outputs: self.outputs,
             playing: self.runner.as_ref().and_then(Runner::playing),
             wake_at: self.runner.as_ref().and_then(Runner::wake_at),
-            broken,
+            broken: false,
+            lost: self.lost,
             may_be_on: self.may_be_on,
         }
     }
@@ -292,7 +323,7 @@ mod tests {
     }
 
     fn connected() -> Session {
-        let session = Session::new(Protocol::Pretend);
+        let session = Session::new(Protocol::Pretend, false);
         assert_eq!(received(&session.connected()), Some(Outputs::OFF));
         session.written(true);
         session
@@ -429,7 +460,7 @@ mod tests {
 
     #[test]
     fn stop_does_not_lose_a_level_that_was_waiting() {
-        let session = Session::new(Protocol::ScController);
+        let session = Session::new(Protocol::ScController, false);
         let mut on_their_way = session.connected().send.len();
         assert!(session.set_level(Pair::D1D2, Level::Low).send.is_empty());
         on_their_way += session.stop().send.len();
@@ -451,7 +482,7 @@ mod tests {
     }
 
     fn real() -> Session {
-        let session = Session::new(Protocol::ScController);
+        let session = Session::new(Protocol::ScController, false);
         let first = session.connected().send.len();
         assert_eq!(report(&session, first, true).0, "");
         session
@@ -468,30 +499,69 @@ mod tests {
     }
 
     #[test]
-    fn stop_gets_all_its_tries_and_is_the_last_thing_said_before_giving_up() {
-        let all_off = "91 50 40 80 70 20 61 B1";
-        let last_words = "30 A0 50 40 80 70 20";
+    fn stop_gets_all_its_tries() {
         let session = real();
         session.set_output(Output::A, true);
         assert_eq!(report(&session, 1, false).0, "91 50 40 80 70 61 B1 21");
         report(&session, 8, false);
-        // Two rounds have failed, and Stop still gets three.
+        // Two rounds have failed, and that doesn't count against Stop.
         assert_eq!(session.stop().send.len(), 7);
-        assert_eq!(report(&session, 8 + 7, false).0, all_off);
-        assert_eq!(report(&session, 8, false).0, all_off);
-        let (last, update) = report(&session, 8, false);
-        assert_eq!((last.as_str(), update.broken), (last_words, true));
+        for sent in [8 + 7, 8] {
+            let (again, update) = report(&session, sent, false);
+            assert_eq!(again, "91 50 40 80 70 20 61 B1");
+            assert!(!update.broken);
+        }
+    }
 
+    const STOP: &str = "30 A0 50 40 80 70 20";
+
+    #[test]
+    fn stop_is_the_last_thing_said_before_giving_up() {
         let session = real();
         session.set_output(Output::A, true);
         report(&session, 1, false);
         report(&session, 8, false);
         let (last, update) = report(&session, 8, false);
-        assert_eq!((last.as_str(), update.broken), (last_words, true));
+        assert_eq!((last.as_str(), update.broken), (STOP, true));
         assert!(!update.outputs.any_on());
-        // Whether that arrives or not, nothing goes on any more.
+        for _ in 1..LAST_STOPS {
+            // Nothing goes on any more, and nothing else is said.
+            assert!(session.set_output(Output::A, true).send.is_empty());
+            let (again, update) = report(&session, 7, false);
+            assert_eq!((again.as_str(), update.broken), (STOP, false));
+        }
+        assert_eq!(report(&session, 7, false).0, "");
+        assert!(session.disconnected().lost);
+    }
+
+    #[test]
+    fn pressing_stop_again_and_again_still_ends_in_giving_up() {
+        let session = real();
+        let mut sent = session.set_output(Output::A, true).send.len();
+        let mut gave_up = false;
+        for _ in 0..20 {
+            sent += session.stop().send.len();
+            let updates: Vec<_> = (0..sent).map(|_| session.written(false)).collect();
+            sent = updates.iter().map(|update| update.send.len()).sum();
+            gave_up |= updates.iter().any(|update| update.broken);
+            if sent == 0 {
+                break;
+            }
+        }
+        assert!(gave_up && sent == 0);
+    }
+
+    #[test]
+    fn letting_go_ends_with_a_stop_that_was_answered() {
+        let session = real();
         session.set_output(Output::A, true);
-        assert_eq!(report(&session, 7, true).0, all_off);
+        session.set_level(Pair::D1D2, Level::Low);
+        assert_eq!(session.leave().send.len(), 7);
+        assert_eq!(report(&session, 1 + 7, false).0, STOP);
+        // The level waits for the next connection.
+        assert_eq!(report(&session, 7, true).0, "");
+        assert!(!session.disconnected().lost);
+        assert_eq!(session.connected().outputs.level_d1d2, Level::Low);
     }
 
     #[test]
@@ -523,33 +593,50 @@ mod tests {
     }
 
     #[test]
-    fn what_was_on_when_the_connection_went_may_be_on_until_the_controller_says_otherwise() {
+    fn a_lost_controller_counts_as_on_until_it_says_otherwise() {
         let session = real();
-        let on = session.set_output(Output::A, true);
-        assert!(on.may_be_on);
-        assert!(report(&session, on.send.len(), true).1.may_be_on);
-        assert!(session.disconnected().may_be_on);
-        assert!(session.stop().may_be_on);
-        assert!(session.disconnected().may_be_on);
+        let on = session.set_output(Output::A, true).send.len();
+        assert!(!report(&session, on, true).1.lost);
+        assert!(session.disconnected().lost);
+        assert!(session.stop().lost);
         let off = session.connected();
-        assert!(off.may_be_on);
-        assert!(report(&session, off.send.len() - 1, true).1.may_be_on);
-        assert!(!session.written(true).may_be_on);
+        assert!(off.lost);
+        assert!(report(&session, off.send.len() - 1, true).1.lost);
+        assert!(!session.written(true).lost);
 
-        // A Stop that was answered leaves no doubt. One that wasn't does.
+        // A Stop that was answered leaves no doubt.
         session.set_output(Output::A, true);
         session.written(true);
         let stop = session.leave().send.len();
-        assert!(report(&session, stop - 1, true).1.may_be_on);
-        assert!(!session.written(true).may_be_on);
-        assert!(!session.disconnected().may_be_on);
+        report(&session, stop, true);
+        assert!(!session.disconnected().lost);
 
         // Or a person looks after it.
         session.connected();
         session.set_output(Output::A, true);
-        assert!(report(&session, 8, true).1.may_be_on);
-        session.disconnected();
-        assert!(!session.switched_off().may_be_on);
+        report(&session, 8, true);
+        assert!(session.disconnected().lost);
+        assert!(!session.switched_off().lost);
+        assert!(!session.disconnected().lost);
+
+        // It's found again, but the first round fails, and someone turns D1 on meanwhile. What is on now is known then.
+        let session = real();
+        session.set_output(Output::A, true);
+        assert!(session.disconnected().lost);
+        let sent = session.connected().send.len();
+        session.set_output(Output::D1, true);
+        let again = report(&session, sent, false).1.send.len();
+        let known = report(&session, again, true).1;
+        assert!(known.outputs.d1 && known.may_be_on && !known.lost);
+        // And that it's off can't be said of what is on now.
+        session.switched_off();
+        assert!(session.disconnected().lost);
+
+        // Starting the app again doesn't make it forget.
+        let session = Session::new(Protocol::ScController, true);
+        let off = session.connected();
+        assert!(off.lost);
+        assert!(!report(&session, off.send.len(), true).1.lost);
     }
 
     #[test]

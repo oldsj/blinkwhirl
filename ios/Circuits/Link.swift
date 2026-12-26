@@ -21,10 +21,11 @@ protocol Link: AnyObject {
     var lamps: Outputs { get }
     var obstacle: LinkObstacle? { get }
     var onEvent: (LinkEvent) -> Void { get set }
-    func connect()
+    /// `again`: only to the one it was connected to last, if there was one.
+    func connect(again: Bool)
     /// Everything sent before this still goes out first, because the last command is the one that turns it all off.
     func disconnect()
-    func send(_ command: Data)
+    func send(_ commands: [Data])
     /// Forgets the commands that haven't left yet, and says how many. There is no `written` for those.
     func dropUnsent() -> Int
 }
@@ -40,7 +41,7 @@ final class PretendLink: Link {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var unsent: [Data] = []
 
-    func connect() {
+    func connect(again: Bool) {
         then(after: .milliseconds(900)) { $0.onEvent(.connected) }
     }
 
@@ -51,15 +52,17 @@ final class PretendLink: Link {
         }
     }
 
-    func send(_ command: Data) {
-        unsent.append(command)
-        then(after: .milliseconds(25)) {
-            guard !$0.unsent.isEmpty else { return }
-            guard let outputs = decodePretend(command: $0.unsent.removeFirst()) else {
-                return $0.onEvent(.written(false))
+    func send(_ commands: [Data]) {
+        unsent += commands
+        for _ in commands {
+            then(after: .milliseconds(25)) {
+                guard !$0.unsent.isEmpty else { return }
+                guard let outputs = decodePretend(command: $0.unsent.removeFirst()) else {
+                    return $0.onEvent(.written(false))
+                }
+                $0.lamps = outputs
+                $0.onEvent(.written(true))
             }
-            $0.lamps = outputs
-            $0.onEvent(.written(true))
         }
     }
 

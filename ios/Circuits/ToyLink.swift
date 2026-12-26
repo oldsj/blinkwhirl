@@ -16,10 +16,17 @@ final class ToyLink: NSObject, Link {
     @ObservationIgnored private var central: CBCentralManager?
     @ObservationIgnored private var searching = false
     @ObservationIgnored private var toy: CBPeripheral?
+    /// The one that was connected last, and whether to look only for that one. This is never saved.
+    @ObservationIgnored private var last: UUID?
+    @ObservationIgnored private var onlyLast = false
     /// Commands go in here and answers come out. Set once the controller is ready for them.
     @ObservationIgnored private var channel: CBCharacteristic?
     @ObservationIgnored private var unsent: [Data] = []
     @ObservationIgnored private var unanswered: [Data] = []
+    /// Weren't answered in time. Their answers may still come.
+    @ObservationIgnored private var late: [Data] = []
+    /// Turn something off, and were dropped before they left. If they are sent again, they go first.
+    @ObservationIgnored private var overdue: [Data] = []
     /// Hang up as soon as everything has been answered.
     @ObservationIgnored private var leaving = false
     @ObservationIgnored private var hangingUp = false
@@ -28,7 +35,8 @@ final class ToyLink: NSObject, Link {
     private static let service = CBUUID(string: "FFE0")
     private static let characteristic = CBUUID(string: "FFE1")
 
-    func connect() {
+    func connect(again: Bool) {
+        onlyLast = again
         // Still hanging up: `disconnected` follows, and then it can start again.
         guard toy == nil else { return }
         searching = true
@@ -48,16 +56,19 @@ final class ToyLink: NSObject, Link {
         if channel == nil || isQuiet { hangUp() }
     }
 
-    func send(_ command: Data) {
-        guard channel != nil else { return }
-        // While others wait for an answer, this one doesn't start their second again.
-        if isQuiet { waitForAnswer() }
-        unsent.append(command)
+    func send(_ commands: [Data]) {
+        guard channel != nil, !hangingUp, !commands.isEmpty else { return }
+        // While others wait for an answer, or for room to leave, these don't start their second again.
+        if patience == nil { waitForAnswer() }
+        // With little room, every Stop gets further than the one before it instead of starting over.
+        let first = overdue.filter(commands.contains)
+        unsent += first + commands.filter { !first.contains($0) }
         pump()
     }
 
     func dropUnsent() -> Int {
         defer { unsent = [] }
+        overdue = unsent.filter { turnsOff(command: $0) }
         return unsent.count
     }
 
@@ -77,19 +88,33 @@ final class ToyLink: NSObject, Link {
 
     private func answered(_ answer: Data) {
         lamps = outputsAfter(outputs: lamps, answer: answer)
-        guard let index = unanswered.firstIndex(where: { isAnswer(answer: answer, command: $0) }) else { return }
+        // Answers come in the order of the commands, so this is for the oldest one that it fits.
+        let sent = late + unanswered
+        guard let oldest = sent.firstIndex(where: { isAnswer(answer: answer, command: $0) }) else { return }
+        let command = sent[oldest]
+        // All but the last character says which output it is. Anything older for that one won't be answered any more.
+        let output = command.dropLast()
+        let isLate = oldest < late.count
+        late = late.enumerated().filter { $0.offset > oldest || $0.element.dropLast() != output }.map(\.element)
+        // It was switched the other way since, so this says nothing about a newer command that happens to be the same.
+        if isLate, sent[(oldest + 1)...].contains(where: { $0.dropLast() == output && $0 != command }) { return }
+        guard let index = unanswered.firstIndex(of: command) else { return }
         unanswered.remove(at: index)
-        if isQuiet { patience?.cancel() } else { waitForAnswer() }
+        // The newer one is done as well then, but its own answer is still to come.
+        if isLate { late.append(command) }
+        if isQuiet { stopWaiting() } else { waitForAnswer() }
         onEvent(.written(true))
         if leaving && isQuiet { hangUp() }
     }
 
     private func noAnswer() {
-        let lost = unsent.count + unanswered.count
-        unsent = []
+        let lost = dropUnsent() + unanswered.count
+        late += unanswered
         unanswered = []
-        // The session sends Stop again a few times. Then it gives up, and that calls `disconnect`.
+        // The session tries again a few times. Then it gives up: that calls `disconnect`, and after a last few
+        // times nothing more is sent.
         for _ in 0..<lost { onEvent(.written(false)) }
+        if leaving && isQuiet { hangUp() }
     }
 
     private func search(with central: CBCentralManager) {
@@ -111,11 +136,13 @@ final class ToyLink: NSObject, Link {
     /// The connection is gone, or never came about.
     private func gone() {
         guard toy != nil else { return }
-        patience?.cancel()
+        stopWaiting()
         toy = nil
         channel = nil
         unsent = []
         unanswered = []
+        late = []
+        overdue = []
         leaving = false
         hangingUp = false
         lamps = .off
@@ -126,8 +153,15 @@ final class ToyLink: NSObject, Link {
         patience?.cancel()
         patience = Task { [weak self] in
             try? await Task.sleep(for: time)
-            if !Task.isCancelled, let self { act(self) }
+            guard !Task.isCancelled, let self else { return }
+            patience = nil
+            act(self)
         }
+    }
+
+    private func stopWaiting() {
+        patience?.cancel()
+        patience = nil
     }
 }
 
@@ -150,6 +184,7 @@ extension ToyLink: @preconcurrency CBCentralManagerDelegate {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? ""
         let maker = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data ?? Data()
         guard searching, toy == nil, isScController(name: name, manufacturerData: maker) else { return }
+        if onlyLast, let last, last != peripheral.identifier { return }
         searching = false
         central.stopScan()
         toy = peripheral
@@ -191,8 +226,9 @@ extension ToyLink: @preconcurrency CBPeripheralDelegate {
     ) {
         guard peripheral === toy, !leaving else { return }
         guard characteristic.isNotifying else { return hangUp() }
-        patience?.cancel()
+        stopWaiting()
         channel = characteristic
+        last = peripheral.identifier
         onEvent(.connected)
     }
 
