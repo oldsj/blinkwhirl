@@ -30,4 +30,5 @@ Then see `scripts/device.sh`, or `scripts/other-mac.sh` if the device is plugged
 
 Source available under the [Business Source License 1.1](LICENSE). You may use, change and share it, and install it for
 your own household, family, school or organization. You may not offer it to others as a hosted or managed service.
+You may not publish it, a changed version or a substantial part of it in an app store, free or paid.
 Each version becomes available under the Apache License 2.0 four years after it is published.

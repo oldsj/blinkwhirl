@@ -11,9 +11,13 @@ Licensed Work:        The Circuits app for iPhone and iPad and its Rust core,
 Additional Use Grant: You may make production use of the Licensed Work,
                       including building and installing it for your own
                       household, family, school or organization, provided
-                      that you do not offer the Licensed Work, or a modified
-                      version of it, to third parties as a hosted or managed
-                      service that lets them use its features.
+                      that you do not:
+                      (a) offer the Licensed Work, or a modified version of
+                      it, to third parties as a hosted or managed service
+                      that lets them use its features; or
+                      (b) publish the Licensed Work, a modified version of
+                      it or a substantial part of it in an app store or
+                      similar marketplace, whether free or paid.
 Change Date:          Four years from the date the Licensed Work is
                       published.
 Change License:       Apache License, Version 2.0
