@@ -17,8 +17,14 @@ final class Controller {
     private(set) var playing: UInt32?
     private(set) var isPlaying = false
     private(set) var link: any Link
+    /// The connection to the real one ended before it said that everything was off.
+    var isLost: Bool { mayBeOn && (kind == .pretend || status != .connected) }
+    private var mayBeOn = false
 
-    @ObservationIgnored private var session: Session
+    /// The real one keeps its own, so that it still knows what it left on while the pretend one is in use.
+    @ObservationIgnored private let real = Session(protocol: .scController)
+    @ObservationIgnored private let pretend = Session(protocol: .pretend)
+    private var session: Session { kind == .real ? real : pretend }
     /// Someone wants to be connected, so a lost connection is looked for again.
     @ObservationIgnored private var wanted = false
     /// Time from iPadOS to turn everything off after the app has gone to the background.
@@ -35,19 +41,19 @@ final class Controller {
         #endif
         let kind = UserDefaults.standard.string(forKey: "controller").flatMap(Kind.init) ?? usual
         self.kind = kind
-        (link, session) = Self.make(kind)
+        link = Self.link(to: kind)
         link.onEvent = { [weak self] event in self?.handle(event) }
     }
 
-    private static func make(_ kind: Kind) -> (any Link, Session) {
+    private static func link(to kind: Kind) -> any Link {
         switch kind {
-        case .real: (ToyLink(), Session(protocol: .scController))
-        case .pretend: (PretendLink(), Session(protocol: .pretend))
+        case .real: ToyLink()
+        case .pretend: PretendLink()
         }
     }
 
     func use(_ kind: Kind) {
-        guard kind != self.kind else { return }
+        guard kind != next ?? self.kind else { return }
         UserDefaults.standard.set(kind.rawValue, forKey: "controller")
         next = kind
         wanted = true
@@ -61,7 +67,7 @@ final class Controller {
         if let next {
             link.onEvent = { _ in }
             kind = next
-            (link, session) = Self.make(next)
+            link = Self.link(to: next)
             link.onEvent = { [weak self] event in self?.handle(event) }
         }
         next = nil
@@ -98,13 +104,23 @@ final class Controller {
         extraTime = .invalid
     }
 
-    func stop() { stop(with: session.stop) }
+    func stop() {
+        stop(with: session.stop)
+        // It can only be turned off once it's found again.
+        if isLost, kind == .real { connect() }
+    }
 
     /// Stop overtakes every command that hasn't left yet.
     private func stop(with stop: () -> Update) {
         let dropped = link.dropUnsent()
         apply(stop())
         for _ in 0..<dropped { apply(session.written(ok: false)) }
+    }
+
+    /// Someone has turned the lost one off by hand.
+    func isOff() {
+        _ = real.switchedOff()
+        mayBeOn = false
     }
 
     func set(_ output: Output, on: Bool) { apply(session.setOutput(output: output, on: on)) }
@@ -133,6 +149,7 @@ final class Controller {
     private func apply(_ update: Update) {
         outputs = update.outputs
         playing = update.playing
+        if kind == .real { mayBeOn = update.mayBeOn }
         if isPlaying != (update.wakeAt != nil) {
             isPlaying.toggle()
             UIApplication.shared.isIdleTimerDisabled = isPlaying

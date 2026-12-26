@@ -57,25 +57,43 @@ struct RootView: View {
 
     /// One row where it fits, and otherwise two. Stop is never squeezed.
     private var bottomBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                ToyPanel(isWide: true)
-                kindMenu
-                Spacer(minLength: 0)
-                buttons(width: nil)
-            }
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    ToyPanel(isWide: false)
+        VStack(spacing: 8) {
+            if controller.isLost { lost }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    ToyPanel(isWide: true)
                     kindMenu
+                    Spacer(minLength: 0)
+                    buttons(width: nil)
                 }
-                HStack(spacing: 12) { buttons(width: .infinity) }
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ToyPanel(isWide: false)
+                        kindMenu
+                    }
+                    HStack(spacing: 12) { buttons(width: .infinity) }
+                }
             }
+            .lineLimit(1)
         }
         .labelStyle(.titleAndIcon)
-        .lineLimit(1)
         .padding(12)
         .background { Color.plate.ignoresSafeArea() }
+    }
+
+    private var lost: some View {
+        HStack(spacing: 12) {
+            Label(
+                "The toy may still be on. Turn it off with the green switch.",
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .foregroundStyle(Color.stop)
+            .fixedSize(horizontal: false, vertical: true)
+            Button("It's off") { controller.isOff() }
+                .foregroundStyle(Color.link)
+                .frame(minHeight: 44)
+        }
+        .font(.rounded(.headline))
     }
 
     private var kindMenu: some View {
