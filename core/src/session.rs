@@ -22,6 +22,9 @@ pub struct Update {
     pub wake_at: Option<u64>,
     /// Writes keep failing: drop the connection, after what is in `send`. That is Stop, one last time.
     pub broken: bool,
+    /// Something was turned on, and the controller hasn't said yet that everything is off again. Losing the
+    /// connection doesn't change that.
+    pub may_be_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -55,6 +58,7 @@ struct State {
     failures: u32,
     /// The app is letting go of the controller, so nothing may be turned on.
     leaving: bool,
+    may_be_on: bool,
     runner: Option<Runner>,
 }
 
@@ -71,6 +75,7 @@ impl Session {
             failed: false,
             failures: 0,
             leaving: false,
+            may_be_on: false,
             runner: None,
         }))
     }
@@ -105,6 +110,13 @@ impl Session {
     pub fn leave(&self) -> Update {
         self.lock().leaving = true;
         self.stop()
+    }
+
+    /// Someone turned the controller itself off, and says so.
+    pub fn switched_off(&self) -> Update {
+        let mut state = self.lock();
+        state.may_be_on = false;
+        state.update()
     }
 
     /// A child pressed a switch. That ends the program: two hands on one switch would only confuse.
@@ -154,6 +166,9 @@ impl Session {
         }
         if !state.failed {
             state.failures = 0;
+            if state.told.is_some_and(|told| !told.any_on()) {
+                state.may_be_on = false;
+            }
             return state.update();
         }
         state.failed = false;
@@ -194,6 +209,7 @@ impl State {
             failed: false,
             failures: 0,
             leaving: false,
+            may_be_on: self.may_be_on,
             runner: None,
         };
     }
@@ -237,6 +253,7 @@ impl State {
         } else {
             let commands = self.protocol.encode(self.told.as_ref(), &self.outputs);
             self.told = Some(self.outputs);
+            self.may_be_on |= self.connected && self.outputs.any_on();
             self.sent(commands)
         };
         Update {
@@ -245,6 +262,7 @@ impl State {
             playing: self.runner.as_ref().and_then(Runner::playing),
             wake_at: self.runner.as_ref().and_then(Runner::wake_at),
             broken,
+            may_be_on: self.may_be_on,
         }
     }
 }
@@ -486,6 +504,36 @@ mod tests {
         let (rest, update) = report(&session, 7, true);
         assert_eq!(rest, "91 50 40 80 70 20 60 B1");
         assert!(!update.outputs.any_on());
+    }
+
+    #[test]
+    fn what_was_on_when_the_connection_went_may_be_on_until_the_controller_says_otherwise() {
+        let session = real();
+        let on = session.set_output(Output::A, true);
+        assert!(on.may_be_on);
+        assert!(report(&session, on.send.len(), true).1.may_be_on);
+        assert!(session.disconnected().may_be_on);
+        assert!(session.stop().may_be_on);
+        assert!(session.disconnected().may_be_on);
+        let off = session.connected();
+        assert!(off.may_be_on);
+        assert!(report(&session, off.send.len() - 1, true).1.may_be_on);
+        assert!(!session.written(true).may_be_on);
+
+        // A Stop that was answered leaves no doubt. One that wasn't does.
+        session.set_output(Output::A, true);
+        session.written(true);
+        let stop = session.leave().send.len();
+        assert!(report(&session, stop - 1, true).1.may_be_on);
+        assert!(!session.written(true).may_be_on);
+        assert!(!session.disconnected().may_be_on);
+
+        // Or a person looks after it.
+        session.connected();
+        session.set_output(Output::A, true);
+        assert!(report(&session, 8, true).1.may_be_on);
+        session.disconnected();
+        assert!(!session.switched_off().may_be_on);
     }
 
     #[test]

@@ -22,6 +22,7 @@ final class ToyLink: NSObject, Link {
     @ObservationIgnored private var unanswered: [Data] = []
     /// Hang up as soon as everything has been answered.
     @ObservationIgnored private var leaving = false
+    @ObservationIgnored private var hangingUp = false
     @ObservationIgnored private var patience: Task<Void, Never>?
 
     private static let service = CBUUID(string: "FFE0")
@@ -87,9 +88,8 @@ final class ToyLink: NSObject, Link {
         let lost = unsent.count + unanswered.count
         unsent = []
         unanswered = []
+        // The session sends Stop again a few times. Then it gives up, and that calls `disconnect`.
         for _ in 0..<lost { onEvent(.written(false)) }
-        // The session sends Stop again a few times, and then nothing more.
-        if leaving && isQuiet { hangUp() }
     }
 
     private func search(with central: CBCentralManager) {
@@ -100,7 +100,8 @@ final class ToyLink: NSObject, Link {
     }
 
     private func hangUp() {
-        guard let toy else { return }
+        guard let toy, !hangingUp else { return }
+        hangingUp = true
         let connected = toy.state == .connected
         central?.cancelPeripheralConnection(toy)
         // iPadOS doesn't promise to say so when it gives up an attempt.
@@ -116,6 +117,7 @@ final class ToyLink: NSObject, Link {
         unsent = []
         unanswered = []
         leaving = false
+        hangingUp = false
         lamps = .off
         onEvent(.disconnected)
     }
