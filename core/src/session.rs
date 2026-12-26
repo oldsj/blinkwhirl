@@ -138,14 +138,14 @@ impl Session {
         state.update()
     }
 
-    /// Plays a program from the start, with everything off. What it leaves on at its end stays on until Stop.
+    /// Plays a program from the start, with everything off and the levels as they are. What it leaves on at its end stays on until Stop.
     pub fn play(&self, program: &Program, now: u64, seed: u64) -> Result<Update, SessionError> {
         let mut state = self.lock();
         if !state.is_ready() {
             return Err(SessionError::NotConnected);
         }
         state.runner = Some(Runner::new(program, now, seed)?);
-        state.outputs = Outputs::OFF;
+        state.outputs.all_off();
         state.tick(now);
         Ok(state.update())
     }
@@ -199,11 +199,13 @@ impl State {
         self.connected && !self.leaving
     }
 
+    /// Everything off, but the levels stay as someone set them.
     fn reset(&mut self) {
+        self.outputs.all_off();
         *self = Self {
             protocol: self.protocol,
             connected: false,
-            outputs: Outputs::OFF,
+            outputs: self.outputs,
             told: None,
             unwritten: 0,
             failed: false,
@@ -490,6 +492,20 @@ mod tests {
         // Whether that arrives or not, nothing goes on any more.
         session.set_output(Output::A, true);
         assert_eq!(report(&session, 7, true).0, all_off);
+    }
+
+    #[test]
+    fn a_level_stays_low_until_someone_or_a_block_changes_it() {
+        let session = real();
+        session.set_level(Pair::D1D2, Level::Low);
+        session.written(true);
+        let one = program(&[(0, on(Output::D1))]);
+        let play = session.play(&one, 0, 0).unwrap();
+        assert_eq!(play.send, [b"AT+PIO31", b"AT+PIO51"]);
+        session.disconnected();
+        let again = session.connected();
+        assert_eq!(again.outputs.level_d1d2, Level::Low);
+        assert!(again.send.contains(&b"AT+PIO60".to_vec()));
     }
 
     #[test]

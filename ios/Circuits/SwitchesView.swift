@@ -127,30 +127,30 @@ struct LevelSwitch: View {
     @Namespace private var knob
 
     var body: some View {
-        Button {
-            set(level == .high ? .low : .high)
-        } label: {
-            HStack(spacing: 0) {
-                place("L", .low)
-                place("H", .high)
-            }
-            .padding(5)
-            .background(Color.base, in: .capsule)
-            .contentShape(.capsule)
+        HStack(spacing: 0) {
+            place("L", .low)
+            place("H", .high)
         }
-        .buttonStyle(.plain)
+        .padding(5)
+        .background(Color.base, in: .capsule)
         .animation(.snappy(duration: 0.2), value: level)
-        .accessibilityLabel("Level of \(name)")
-        .accessibilityValue(level == .high ? "High" : "Low")
     }
 
     private func place(_ letter: String, _ place: Level) -> some View {
-        Text(letter)
-            .font(.rounded(.title3, .heavy))
-            .foregroundStyle(level == place ? Color.plate : Color.quiet)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .background {
-                if level == place { Capsule().fill(Color.ink).matchedGeometryEffect(id: "knob", in: knob) }
-            }
+        Button {
+            set(place)
+        } label: {
+            Text(letter)
+                .font(.rounded(.title3, .heavy))
+                .foregroundStyle(level == place ? Color.plate : Color.quiet)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background {
+                    if level == place { Capsule().fill(Color.ink).matchedGeometryEffect(id: "knob", in: knob) }
+                }
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name): \(place == .high ? "high" : "low") level")
+        .accessibilityAddTraits(level == place ? .isSelected : [])
     }
 }
