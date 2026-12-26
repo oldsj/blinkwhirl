@@ -25,6 +25,8 @@ protocol Link: AnyObject {
     /// Everything sent before this still goes out first, because the last command is the one that turns it all off.
     func disconnect()
     func send(_ command: Data)
+    /// Forgets the commands that haven't left yet, and says how many. There is no `written` for those.
+    func dropUnsent() -> Int
 }
 
 /// A controller that only exists on the screen.
@@ -36,6 +38,7 @@ final class PretendLink: Link {
 
     @ObservationIgnored var onEvent: (LinkEvent) -> Void = { _ in }
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var unsent: [Data] = []
 
     func connect() {
         then(after: .milliseconds(900)) { $0.onEvent(.connected) }
@@ -49,11 +52,20 @@ final class PretendLink: Link {
     }
 
     func send(_ command: Data) {
+        unsent.append(command)
         then(after: .milliseconds(25)) {
-            guard let outputs = decodePretend(command: command) else { return $0.onEvent(.written(false)) }
+            guard !$0.unsent.isEmpty else { return }
+            guard let outputs = decodePretend(command: $0.unsent.removeFirst()) else {
+                return $0.onEvent(.written(false))
+            }
             $0.lamps = outputs
             $0.onEvent(.written(true))
         }
+    }
+
+    func dropUnsent() -> Int {
+        defer { unsent = [] }
+        return unsent.count
     }
 
     /// One thing after the other, as over the air.

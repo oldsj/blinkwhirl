@@ -44,14 +44,24 @@ final class ToyLink: NSObject, Link {
         central?.stopScan()
         guard toy != nil else { return onEvent(.disconnected) }
         leaving = true
-        if channel == nil || unsent.isEmpty && unanswered.isEmpty { hangUp() }
+        if channel == nil || isQuiet { hangUp() }
     }
 
     func send(_ command: Data) {
         guard channel != nil else { return }
+        // While others wait for an answer, this one doesn't start their second again.
+        if isQuiet { waitForAnswer() }
         unsent.append(command)
         pump()
     }
+
+    func dropUnsent() -> Int {
+        defer { unsent = [] }
+        return unsent.count
+    }
+
+    /// Everything sent has been answered.
+    private var isQuiet: Bool { unsent.isEmpty && unanswered.isEmpty }
 
     private func pump() {
         guard let toy, let channel else { return }
@@ -60,26 +70,26 @@ final class ToyLink: NSObject, Link {
             unanswered.append(command)
             toy.writeValue(command, for: channel, type: .withoutResponse)
         }
-        wait(.seconds(1)) { $0.noAnswer() }
     }
+
+    private func waitForAnswer() { wait(.seconds(1)) { $0.noAnswer() } }
 
     private func answered(_ answer: Data) {
         lamps = outputsAfter(outputs: lamps, answer: answer)
         guard let index = unanswered.firstIndex(where: { isAnswer(answer: answer, command: $0) }) else { return }
         unanswered.remove(at: index)
-        if unsent.isEmpty && unanswered.isEmpty {
-            patience?.cancel()
-            if leaving { return hangUp() }
-        }
+        if isQuiet { patience?.cancel() } else { waitForAnswer() }
         onEvent(.written(true))
+        if leaving && isQuiet { hangUp() }
     }
 
     private func noAnswer() {
-        if leaving { return hangUp() }
         let lost = unsent.count + unanswered.count
         unsent = []
         unanswered = []
         for _ in 0..<lost { onEvent(.written(false)) }
+        // The session sends Stop again a few times, and then nothing more.
+        if leaving && isQuiet { hangUp() }
     }
 
     private func search(with central: CBCentralManager) {
@@ -147,6 +157,7 @@ extension ToyLink: @preconcurrency CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral === toy else { return }
         peripheral.discoverServices([Self.service])
     }
 
@@ -161,11 +172,13 @@ extension ToyLink: @preconcurrency CBCentralManagerDelegate {
 
 extension ToyLink: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === toy else { return }
         guard let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else { return hangUp() }
         peripheral.discoverCharacteristics([Self.characteristic], for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === toy else { return }
         let found = service.characteristics?.first { $0.uuid == Self.characteristic }
         guard let found else { return hangUp() }
         peripheral.setNotifyValue(true, for: found)

@@ -81,12 +81,13 @@ final class Controller {
     }
 
     private func hangUp() {
-        stop()
+        stop(with: session.leave)
         link.disconnect()
     }
 
     /// Nobody is watching the toy from here any more: turn it all off and let go of it.
     func leave() {
+        wanted = false
         guard status != .disconnected, extraTime == .invalid else { return }
         extraTime = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
         disconnect()
@@ -97,7 +98,15 @@ final class Controller {
         extraTime = .invalid
     }
 
-    func stop() { apply(session.stop()) }
+    func stop() { stop(with: session.stop) }
+
+    /// Stop overtakes every command that hasn't left yet.
+    private func stop(with stop: () -> Update) {
+        let dropped = link.dropUnsent()
+        apply(stop())
+        for _ in 0..<dropped { apply(session.written(ok: false)) }
+    }
+
     func set(_ output: Output, on: Bool) { apply(session.setOutput(output: output, on: on)) }
     func set(_ pair: Pair, to level: Level) { apply(session.setLevel(pair: pair, level: level)) }
 
