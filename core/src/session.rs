@@ -136,20 +136,22 @@ impl Session {
         state.update()
     }
 
-    /// A child pressed a switch. That ends the program: two hands on one switch would only confuse.
+    /// A child pressed a switch. That ends the program, because two hands on one switch would only confuse, and turns off
+    /// what it had on, because the block that would have done so isn't played any more.
     pub fn set_output(&self, output: Output, on: bool) -> Update {
         let mut state = self.lock();
         if state.is_ready() {
-            state.runner = None;
+            state.end_program();
             state.outputs.set(output, on);
         }
         state.update()
     }
 
+    /// Ends the program as `set_output` does.
     pub fn set_level(&self, pair: Pair, level: Level) -> Update {
         let mut state = self.lock();
         if state.is_ready() {
-            state.runner = None;
+            state.end_program();
             state.outputs.set_level(pair, level);
         }
         state.update()
@@ -258,6 +260,13 @@ impl State {
         }
         let commands = self.protocol.encode_stop(&self.outputs);
         self.sent(commands)
+    }
+
+    /// Everything on is the program's: it started with everything off, and a switch ends it.
+    fn end_program(&mut self) {
+        if self.runner.take().is_some() {
+            self.outputs.all_off();
+        }
     }
 
     fn tick(&mut self, now: u64) {
@@ -456,6 +465,49 @@ mod tests {
         let off = received(&session.stop()).unwrap();
         assert!(!off.any_on());
         assert_eq!(off.level_d1d2, Level::Low);
+    }
+
+    #[test]
+    fn a_switch_ends_the_program_and_turns_off_what_it_had_on() {
+        let only = |output| {
+            let mut outputs = Outputs::OFF;
+            outputs.set(output, true);
+            outputs
+        };
+        let forever = program(&[(0, FOREVER), (1, on(Output::D1)), (2, on(Output::A))]);
+        let playing = || {
+            let session = connected();
+            session.play(&forever, 0, 0).unwrap();
+            session.written(true);
+            let both = received(&session.tick(100)).unwrap();
+            assert!(both.d1 && both.a);
+            session.written(true);
+            session
+        };
+        let low = Outputs {
+            level_d1d2: Level::Low,
+            ..Outputs::OFF
+        };
+        type Press = fn(&Session) -> Update;
+        let presses: [(Press, Outputs); 3] = [
+            (|s| s.set_output(Output::D2, true), only(Output::D2)),
+            (|s| s.set_output(Output::D1, false), Outputs::OFF),
+            (|s| s.set_level(Pair::D1D2, Level::Low), low),
+        ];
+        for (press, left) in presses {
+            let session = playing();
+            let update = press(&session);
+            assert_eq!(received(&update), Some(left));
+            assert_eq!((update.playing, update.wake_at), (None, None));
+            session.written(true);
+            assert_eq!(session.tick(10_000).outputs, left);
+        }
+
+        // Without a program, one switch leaves the others alone.
+        let session = connected();
+        session.set_output(Output::D1, true);
+        let both = session.set_output(Output::A, true).outputs;
+        assert!(both.d1 && both.a);
     }
 
     #[test]
